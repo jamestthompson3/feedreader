@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f7f9f7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Calm Reader" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
+  <title>Calm Reader</title>
+  <script>
+    (function () {
+      var t = localStorage.getItem("calm-theme");
+      if (t && t !== "paper") document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button class="brand" id="brand-btn" title="Back to Menu">
+        <span class="brand-dot"></span>
+        <span>Calm Reader</span>
+      </button>
+
+      <nav class="nav-tabs" aria-label="Views">
+        <button class="nav-tab active" data-view="menu">Feed</button>
+        <button class="nav-tab" data-view="saved">Saved</button>
+        <button class="nav-tab" data-view="shelf">Shelf</button>
+        <button class="nav-tab" data-view="subscriptions">Subscriptions</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="search-wrap">
+          <input
+            type="search"
+            id="search-input"
+            class="search-input"
+            placeholder="Search…  /"
+            autocomplete="off"
+          />
+          <div id="search-results" class="search-results hidden"></div>
+        </div>
+        <button id="refresh-btn" class="btn btn-subtle" title="Refresh feeds">Refresh</button>
+        <button id="settings-btn" class="btn btn-subtle" title="Algorithm & Settings" aria-label="Algorithm & Settings">⚙</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="refresh-banner" class="refresh-banner hidden"></div>
+  <div id="offline-banner" class="offline-banner hidden">Offline mode — showing cached feeds & downloaded items</div>
+
+  <main id="main-content" class="main-content"></main>
+
+  <!-- Reader Overlay -->
+  <div id="reader-overlay" class="reader-overlay hidden" role="dialog" aria-modal="true">
+    <div class="reader-shell">
+      <div class="reader-topbar">
+        <div class="reader-topbar-left">
+          <button id="reader-close" class="btn btn-subtle">← Back <kbd>Esc</kbd></button>
+          <button id="reader-blog-btn" class="reader-blog-link"></button>
+        </div>
+        <div class="reader-topbar-right">
+          <span id="reader-meta-pill" class="muted-text"></span>
+          <button id="reader-subscribe" class="btn btn-primary btn-sm hidden" title="Subscribe to this blog">+ Subscribe</button>
+          <button id="reader-listen" class="btn btn-primary btn-sm hidden" title="Play audio">▶ Listen</button>
+          <button id="reader-offline" class="btn btn-sm" title="Download for offline reading/listening">⬇ Offline</button>
+          <button id="reader-save" class="btn btn-sm" title="Save post to your Saved list">Save</button>
+          <button id="rate-like" class="rate-btn" title="Like this post (trains Chef's Choice)">★</button>
+          <button id="rate-dislike" class="rate-btn" title="Not for me (trains Chef's Choice & suggests filters)">☹</button>
+          <a id="reader-original" class="btn btn-subtle" target="_blank" rel="noopener noreferrer">Original ↗</a>
+        </div>
+      </div>
+      <div id="reader-progress-track" class="reader-progress-track">
+        <div id="reader-progress-bar" class="reader-progress-bar"></div>
+      </div>
+      <div id="reader-scroll" class="reader-scroll">
+        <div id="reader-suggestion-slot"></div>
+        <article class="reader-article">
+          <header class="reader-header">
+            <h1 id="reader-title"></h1>
+            <div id="reader-byline" class="reader-byline"></div>
+            <div id="reader-tags-slot" class="tag-editor" style="margin-top: 10px;"></div>
+          </header>
+          <div id="reader-body" class="reader-body"></div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footnote Popover -->
+  <div id="footnote-popover" class="footnote-popover hidden" role="tooltip"></div>
+
+  <!-- Persistent Audio Mini-Player -->
+  <div id="audio-bar" class="audio-bar hidden" role="region" aria-label="Podcast player">
+    <div class="audio-bar-inner">
+      <div class="audio-bar-info">
+        <div id="audio-title" class="audio-title"></div>
+        <div id="audio-sub" class="audio-sub"></div>
+      </div>
+      <div class="audio-bar-controls">
+        <button id="audio-back" class="btn btn-subtle btn-sm" title="Back 15 seconds">↺ 15s</button>
+        <button id="audio-fwd" class="btn btn-subtle btn-sm" title="Forward 30 seconds">30s ↻</button>
+        <button id="audio-speed" class="btn btn-sm" title="Playback speed">1×</button>
+        <audio id="audio-el" controls preload="metadata"></audio>
+        <button id="audio-close" class="btn btn-subtle btn-sm" title="Close player">×</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

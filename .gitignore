@@ -1,0 +1,19 @@
+# Compiled binaries
+calm-reader
+calm-reader.exe
+dist/
+*.exe
+*.out
+*.test
+
+# Local SQLite database & managed yt-dlp data directory
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
