@@ -1,6 +1,6 @@
 # Compiled binaries
-calm-reader
-calm-reader.exe
+/calm-reader
+/calm-reader.exe
 dist/
 *.exe
 *.out
