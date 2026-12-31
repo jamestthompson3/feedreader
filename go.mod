@@ -5,7 +5,9 @@ go 1.27.4
 require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed v1.7.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
+	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 

@@ -1,6 +1,6 @@
 /* Calm Reader Service Worker — App Shell + Offline Vault + iOS Range Audio */
 
-const SHELL_CACHE = "calm-shell-v11";
+const SHELL_CACHE = "calm-shell-__VERSION__";
 const API_CACHE = "calm-api-v1";
 const OFFLINE_CACHE = "calm-offline-v1";
 
@@ -8,7 +8,7 @@ const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
   "/static/styles.css",
-  "/static/app.js",
+  "/static/app.js?ui=garden",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
   "/static/icons/apple-touch-icon.png",
@@ -62,7 +62,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 5. App shell & static assets: stale-while-revalidate
+  // Keep the initial HTML and its message keys paired with the installed client.
+  if (SHELL_ASSETS.includes(url.pathname + url.search)) {
+    event.respondWith(cacheFirst(req, SHELL_CACHE));
+    return;
+  }
+
+  // Other assets: stale-while-revalidate
   event.respondWith(staleWhileRevalidate(req, SHELL_CACHE));
 });
 
@@ -124,7 +130,7 @@ async function handlePostRequest(request, pathname) {
     const apiCache = await caches.open(API_CACHE);
     const cached = await apiCache.match(pathname);
     if (cached) return cached;
-    return new Response(JSON.stringify({ detail: "Offline and post not downloaded." }), {
+    return new Response(JSON.stringify({ code: "offline_post" }), {
       status: 503,
       headers: { "Content-Type": "application/json" },
     });
@@ -142,7 +148,7 @@ async function networkFirst(request, cacheName) {
   } catch {
     const cached = await cache.match(request);
     if (cached) return cached;
-    return new Response(JSON.stringify({ detail: "Offline — no cached data yet." }), {
+    return new Response(JSON.stringify({ code: "offline_data" }), {
       status: 503,
       headers: { "Content-Type": "application/json" },
     });
@@ -171,5 +177,5 @@ async function staleWhileRevalidate(request, cacheName) {
       return resp;
     })
     .catch(() => null);
-  return cached || (await fetchPromise) || new Response("Offline", { status: 503 });
+  return cached || (await fetchPromise) || new Response(null, { status: 503 });
 }

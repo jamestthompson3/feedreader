@@ -905,6 +905,84 @@ kbd {
   border: 1px solid rgba(128, 128, 128, 0.3);
 }
 
+/* Login Overlay */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px 24px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.08);
+}
+
+.login-input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14.5px;
+  outline: none;
+}
+
+.login-input:focus {
+  border-color: var(--accent);
+}
+
+/* Crisp, scannable Getting Started layout (no wizard) */
+.start-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.start-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+
+.start-card h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.start-hints {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.start-hints li {
+  margin-bottom: 4px;
+}
+
+.start-hints code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surface-muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
 .discovery-banner-row {
   display: flex;
   align-items: center;
@@ -1298,7 +1376,7 @@ kbd {
 .shelf-item-title { font-weight: 550; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shelf-item-time { font-size: 12px; color: var(--ink-muted); flex-shrink: 0; }
 
-/* Chef's Choice */
+/* Reading Garden */
 .slider-panel {
   background: var(--surface);
   border: 1px solid var(--border);

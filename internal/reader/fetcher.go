@@ -193,9 +193,12 @@ func ExtractTextStats(htmlStr string) (summary string, wordCount int) {
 	return summary, len(words)
 }
 
-// DiscoverFeedURL resolves a blog URL, feed URL, YouTube channel, or r/subreddit shorthand.
+// DiscoverFeedURL resolves a blog URL, feed URL, YouTube channel, r/subreddit, or substack:<category|recs:domain>.
 func (f *Fetcher) DiscoverFeedURL(ctx context.Context, rawURL string) (feedURL, title string, err error) {
 	target := strings.TrimSpace(rawURL)
+	if ssURL, ssTitle, ok := ParseSubstackDiscoveryInput(target); ok {
+		return ssURL, ssTitle, nil
+	}
 	if m := redditSubRe.FindStringSubmatch(target); m != nil {
 		return fmt.Sprintf("https://www.reddit.com/r/%s.rss", m[1]), "r/" + m[1], nil
 	}
@@ -344,6 +347,11 @@ func extractHTMLTitle(body []byte) string {
 
 // FetchSingleFeed downloads, parses, sanitizes, and stores posts for one feed.
 func (f *Fetcher) FetchSingleFeed(ctx context.Context, db *DB, feed Feed) (newPosts int, err error) {
+	start := time.Now()
+	defer func() { db.poolMetrics.observe("pool_feed", start, err != nil, 0) }()
+	if IsSubstackPoolURL(feed.FeedURL) {
+		return f.FetchSubstackPool(ctx, db, feed)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feed.FeedURL, nil)
 	if err != nil {
 		return 0, err
@@ -423,7 +431,7 @@ func (f *Fetcher) FetchSingleFeed(ctx context.Context, db *DB, feed Feed) (newPo
 	for _, item := range parsed.Items[:limit] {
 		posts = append(posts, parseFeedItem(item, effectiveSite))
 	}
-	return db.UpsertPosts(feed.ID, posts)
+	return db.indexFeed(feed.ID, posts)
 }
 
 func parseFeedItem(item *gofeed.Item, feedSiteURL string) Post {
@@ -567,8 +575,14 @@ func hasAudioExt(rawURL string) bool {
 
 // RefreshFeeds concurrently refreshes all (or selected) feeds using a bounded worker pool.
 func (f *Fetcher) RefreshFeeds(ctx context.Context, db *DB, machine *RefreshMachine, feedIDs []int64, onDone func()) {
+	start := time.Now()
+	operation := "pool_refresh"
+	if len(feedIDs) > 0 {
+		operation = "pool_partial"
+	}
 	feeds, err := db.ListFeeds()
 	if err != nil {
+		db.poolMetrics.observe(operation, start, true, 0)
 		return
 	}
 	if len(feedIDs) > 0 {
@@ -591,6 +605,9 @@ func (f *Fetcher) RefreshFeeds(ctx context.Context, db *DB, machine *RefreshMach
 
 	go func() {
 		defer func() {
+			if len(feeds) > 0 {
+				db.poolMetrics.observe(operation, start, machine.Snapshot().Errors > 0, 0)
+			}
 			machine.Finish(UTCNowISO())
 			if onDone != nil {
 				onDone()

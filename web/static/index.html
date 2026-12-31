@@ -22,7 +22,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <button class="brand" id="brand-btn" title="Back to Menu">
+      <button class="brand" id="brand-btn" title="Back to Feed">
         <span class="brand-dot"></span>
         <span>Calm Reader</span>
       </button>
@@ -70,8 +70,8 @@
           <button id="reader-listen" class="btn btn-primary btn-sm hidden" title="Play audio">▶ Listen</button>
           <button id="reader-offline" class="btn btn-sm" title="Download for offline reading/listening">⬇ Offline</button>
           <button id="reader-save" class="btn btn-sm" title="Save post to your Saved list">Save</button>
-          <button id="rate-like" class="rate-btn" title="Like this post (trains Chef's Choice)">★</button>
-          <button id="rate-dislike" class="rate-btn" title="Not for me (trains Chef's Choice & suggests filters)">☹</button>
+          <button id="rate-like" class="rate-btn" title="Like this post (trains Reading Garden)">★</button>
+          <button id="rate-dislike" class="rate-btn" title="Not for me (trains Reading Garden & suggests filters)">☹</button>
           <a id="reader-original" class="btn btn-subtle" target="_blank" rel="noopener noreferrer">Original ↗</a>
         </div>
       </div>
@@ -112,9 +112,516 @@
     </div>
   </div>
 
+  <!-- Login / Create Account Overlay -->
+  <div id="login-overlay" class="login-overlay hidden" role="dialog" aria-modal="true">
+    <div class="login-card">
+      <div class="brand" style="justify-content:center; margin-bottom: 14px; cursor:default;">
+        <span class="brand-dot"></span>
+        <span>Calm Reader</span>
+      </div>
+      <div id="auth-mode-tabs" class="feed-mode-toggle" style="width:100%; margin-bottom: 14px;">
+        <button type="button" class="feed-mode-btn active" data-auth-mode="login" style="flex:1;">Sign in</button>
+        <button type="button" class="feed-mode-btn" data-auth-mode="register" style="flex:1;">Create account</button>
+      </div>
+      <p id="auth-subtitle" class="muted-text" style="text-align:center; margin:0 0 14px;">Sign in to your personal reading space</p>
+      <form id="login-form" style="display:flex; flex-direction:column; gap:10px;">
+        <input type="text" id="login-username" class="login-input" placeholder="Username (letters, digits, - or _)" autocomplete="username" required />
+        <input type="password" id="login-password" class="login-input" placeholder="Password" autocomplete="current-password" required />
+        <input type="password" id="login-confirm" class="login-input hidden" placeholder="Confirm password" autocomplete="new-password" />
+        <button type="submit" id="login-submit" class="btn btn-primary" style="justify-content:center; padding:9px 14px;">Sign in</button>
+      </form>
+      <div id="login-error" class="muted-text" style="color:#a1342a; text-align:center; margin-top:10px;"></div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js"></script>
+  <!-- Inert views and messages travel with the initial page, including offline. -->
+  <template id="start-page">
+      <div class="start-page">
+        <div class="start-card">
+          <h2>Import from another feed reader or Substack</h2>
+          <div id="empty-dropzone" class="dropzone" style="margin-top: 10px;">
+            Drop an <strong>.opml</strong> or <strong>Substack .csv</strong> file here, or click to choose
+            <input type="file" id="empty-opml-input" accept=".opml,.xml,.csv,text/xml,application/xml,text/csv" class="hidden" />
+          </div>
+          <ul class="start-hints">
+            <li><strong>Feed readers</strong> (Miniflux, Feedly, Inoreader, NetNewsWire, Reeder): export your subscriptions as an <code>.opml</code> file from Settings and drop it above.</li>
+            <li><strong>Substack:</strong> open <strong>Substack → Settings → Exports → Subscriptions</strong>, download the <code>.csv</code>, and drop it above. Free posts import automatically.</li>
+          </ul>
+        </div>
+
+        <div class="start-card">
+          <h2>Add a blog, podcast, or YouTube channel</h2>
+          <form id="empty-url-form" class="add-url-form" style="margin-top: 10px;">
+            <input type="text" id="empty-url-input" placeholder="Paste any blog, podcast RSS, or YouTube channel URL…" />
+            <button type="submit" class="btn btn-primary">Subscribe</button>
+          </form>
+          <ul class="start-hints">
+            <li><strong>Blogs:</strong> paste a normal homepage URL like <code>dynomight.net</code> — RSS/Atom feeds are discovered automatically.</li>
+            <li><strong>Podcasts:</strong> paste the show's RSS feed URL (e.g. <code>atp.fm/rss</code> or <code>feeds.transistor.fm/acquired</code>) to play episodes in the built-in audio player.</li>
+            <li><strong>YouTube channels (audio-only):</strong> paste a channel URL like <code>youtube.com/@handle</code> or <code>youtube.com/channel/UC…</code> — episodes stream audio-only through your server.</li>
+          </ul>
+        </div>
+
+        <div class="start-card" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div>
+            <h2 style="margin-bottom:2px;">Other options</h2>
+            <div class="muted-text">Sync read/saved history from Miniflux or enable shared Discovery Pools.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="start-miniflux-btn">Sync from Miniflux →</button>
+            <button class="btn btn-sm" id="start-discovery-btn">Discovery Pools ⚙</button>
+          </div>
+        </div>
+      </div>
+  </template>
+
+  <template id="admin-settings">
+      <div class="slider-panel">
+        <h2 class="section-title">Server health (Admin)</h2>
+        <p>Check the shared Discovery pool and the last seven days of server work. Times include failed attempts.</p>
+        <p class="muted-text">A full refresh checks all shared feeds in small groups. A failed refresh means at least one feed failed. Feed times include database writes. Updates to existing posts count as writes.</p>
+        <button class="btn btn-sm" id="system-health">Check server health</button>
+        <p class="muted-text" style="white-space:pre-line" role="status"></p>
+      </div>
+        <div class="slider-panel">
+          <h2 class="section-title">Algorithm health (Admin)</h2>
+          <p class="muted-text">Six completed weeks. The server saves each result once, including weeks with too little data. At least 20 accounts and 100 picks per version and week. Account averages rounded to 5 points. Changes compare the first ten positions, not reader satisfaction. Saturation means a topic score within 0.05 of either extreme.</p>
+          <p class="muted-text">Positive = meaningful read, save, like or subscription without dismissal. Each outcome row independently requires 20 accounts and 100 visible picks. Margins approximate 95% uncertainty across accounts, rounded outwards. Missing rows are suppressed, not zero. “Led by” refers to the largest positive score contribution, not proof it caused the outcome. Descriptive only; compare trial arms only within the same week.</p>
+          <button class="btn btn-sm" id="rank-health">Load weekly reports</button>
+          <p class="muted-text" style="white-space:pre-line" role="status"></p>
+        </div>
+        <div class="section-header">
+          <h2 class="section-title">Users (Admin)</h2>
+        </div>
+        <div class="slider-panel">
+          <form id="admin-add-user-form" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <input type="text" id="new-user-name" placeholder="Username" required style="flex:1; min-width:120px; padding:6px 10px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--ink); font:inherit; font-size:13px;" />
+            <input type="password" id="new-user-pass" placeholder="Password (4+ chars)" required style="flex:1; min-width:130px; padding:6px 10px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--ink); font:inherit; font-size:13px;" />
+            <select id="new-user-role" style="padding:6px 9px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--ink); font:inherit; font-size:13px;">
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button type="submit" class="btn btn-sm btn-primary">Add user</button>
+          </form>
+          <div id="admin-users-list" class="muted-text">Loading users…</div>
+        </div>
+  </template>
+
+  <template id="garden-settings">
+      <div class="slider-panel" id="learning-options" tabindex="-1">
+        <h2 class="section-title">Reading Garden: Your data</h2>
+        <p><strong>Calm Reader does not sell your data or send it to advertisers.</strong> It does not use your reading history to select ads.</p>
+        <p>To find slow operations, the server counts requests for page data and measures how long they take. It also measures how long Reading Garden takes to select items. These daily totals contain no names, item numbers or reading choices. The server keeps them for 90 days, even when both optional reports are off.</p>
+        <p>Your account is on this server, not only on your device. The server operator can read your account data.</p>
+        <p>Calm Reader saves the time you open an item. It also saves your progress and how long you read or listen. It uses your progress to show where you stopped. It keeps these records even if you switch off learning.</p>
+        <p>Reading Garden uses your topics, subscriptions, ratings, saves and dismissals to select items for you. It does not use other readers’ histories to select your items.</p>
+        <p>For Discovery, the server saves the numbers of items it selects for you today. This keeps the daily limit the same on all your devices. The server deletes these numbers the next day (UTC).</p>
+        <p><label><input type="checkbox" data-learning="reading"> Learn from reading and listening</label></p>
+        <p class="muted-text">Reading Garden compares your time and progress with the length of each item. This helps it tell a short visit from a full read. If you only open an item, that does not show interest.</p>
+        <p><label><input type="checkbox" data-learning="session"> Give more importance to recent interests</label></p>
+        <p class="muted-text">Reading Garden gives more weight to topics from the last two hours. It does not need a separate history for this.</p>
+        <p><label><input type="checkbox" data-learning="semantic"> Find related topics</label></p>
+        <p class="muted-text">This server compares words in titles and tags in your library. It can then find related items that use different words. It does not send text to an external service for this check.</p>
+        <p><label><input type="checkbox" data-learning="exposure"> Remember my views</label></p>
+        <p class="muted-text">Reading Garden uses view records to show fewer repeats and select different topics. For this option, switch on learning from reading and set the reading strength above zero. You do not have to share counts.</p>
+        <button class="btn btn-sm" id="learning-reset">Reset learned preferences</button>
+        <p class="muted-text">Reset tells Reading Garden to ignore past activity when it learns your interests. It keeps your library, topics, filters and settings. It does not switch off reports.</p>
+      </div>
+
+      <div class="slider-panel">
+        <h2 class="section-title">What is a view record?</h2>
+        <p>Two options use these records: <strong>Remember my views</strong> and <strong>Share weekly action counts</strong>. Both are off by default. Either option can start recording. Switch off both to stop.</p>
+        <p>A view counts when at least 35% of a recommendation stays on screen for 0.75 seconds. An action on the recommendation also counts as a view.</p>
+        <p>The server keeps records for up to 20 different recommendations per day (UTC). It deletes each record after 14 days.</p>
+        <ul>
+          <li>Each record includes the date, item number, source type, position range in the list and reason for selection.</li>
+          <li>It shows if you saved, rated or dismissed the item or subscribed to the source.</li>
+          <li>It shows if you read or heard at least half the item and met the minimum time for its length.</li>
+          <li>If you join the test below, it also includes your test group.</li>
+        </ul>
+      </div>
+
+      <div class="slider-panel">
+        <h2 class="section-title">How Reading Garden selects items</h2>
+        <p>Preview shows how the order changes when Reading Garden ignores one factor at a time. It does not save or share a report.</p>
+        <button class="btn btn-sm" id="rank-preview">Preview my ranking</button>
+        <p class="muted-text" style="white-space:pre-line" role="status"></p>
+      </div>
+
+      <div class="slider-panel">
+        <h2 class="section-title">Optional reports for the administrator</h2>
+        <p><strong>Both reports are off by default.</strong> You can get personal recommendations without either report.</p>
+        <label><input type="checkbox" id="rank-share"> Share weekly list counts</label>
+        <p class="muted-text">When you open Reading Garden, the server checks one list per week (UTC). It counts sources and measures how each factor changes the order. For example, the administrator can check if the publication date affects the order more than the topic. These counts do not include titles, item numbers or clicks.</p>
+        <p><label><input type="checkbox" data-learning="outcomes"> Share weekly action counts</label></p>
+        <p class="muted-text">The server uses view records even if you switch off learning. It counts actions by list position and reason for selection. For example, the administrator can check how often readers save items from Discovery.</p>
+        <p><strong>What does the report show?</strong> Only rounded results for groups, without names, titles or topics. Each group needs at least 20 accounts and 100 recommendations or views.</p>
+        <p>The server keeps your counts for this week and the previous six weeks. Switch off a report to delete your counts for that report. This does not change group reports that already exist.</p>
+        <p><label><input type="checkbox" data-learning="experiment"> Join the test of two selection methods</label></p>
+        <p class="muted-text">The server assigns your account to a group at random. One group gets a fixed mix of suggestions. The other group gets a mix that changes with each reader’s actions. The administrator compares the groups to see which method helps readers find items they want to read.</p>
+        <p class="muted-text">The test requires learning from reading, view records and action counts. You can leave at any time. The server keeps your group assignment in case you join again.</p>
+      </div>
+  </template>
+
+  <!-- Numbered slots are values, never executable expressions. -->
+  <script type="application/json" id="ui-copy">
+{
+  "poolInventory": "Discovery feeds: {0}. Posts: {1}. Feeds with errors: {2}. Feeds not checked in the last 24 hours: {3}.",
+  "poolProgress": "Refresh in progress: {0} of {1} feeds checked.",
+  "pool_refresh": "Full pool refresh",
+  "pool_partial": "Selected pool refresh",
+  "pool_feed": "Fetch and process one feed",
+  "pool_index": "Write posts to SQLite",
+  "garden_rank": "Select Reading Garden items",
+  "bootstrap_build": "Prepare a new page response",
+  "bootstrap_cache": "Use a saved page response",
+  "operationLine": "{0} — Runs: {1}. Failed: {2}. Average: {3} ms. Longest: {4} ms.",
+  "poolWrites": " Post writes: {0}.",
+  "operationDay": "{0} UTC",
+  "createAccount": "Create account",
+  "signIn": "Sign in",
+  "createsYourOwnPortableSQLite": "Creates your own portable SQLite reading database",
+  "signInToYourPersonal": "Sign in to your personal reading space",
+  "pleaseSignIn": "Please sign in",
+  "requestFailed": "Request failed ({0})",
+  "never": "never",
+  "justNow": "just now",
+  "minutesAgo": "{0}m ago",
+  "hoursAgo": "{0}h ago",
+  "daysAgo": "{0}d ago",
+  "min": "{0} min",
+  "hoursMinutes": "{0}h {1}m",
+  "minutes": "{0}m",
+  "ellipsis": "…",
+  "continue": "Continue ({0}%)…",
+  "readMore": "Read more…",
+  "resume": "▶ Resume {0}%",
+  "listen": "▶ Listen",
+  "suggested": "✦ Suggested",
+  "via": "via {0}{1}",
+  "audioDuration": " · 🎧 {0}",
+  "audioEpisode": "Audio episode.",
+  "noPreviewTextAvailable": "No preview text available.",
+  "showNotes": "Show notes…",
+  "playAudio": "Play audio",
+  "subscribeToThisBlog": "Subscribe to this blog",
+  "subscribe": "+ Subscribe",
+  "restorePost": "Restore post",
+  "dismissNotInterested": "Dismiss (not interested)",
+  "removeFromSaved": "Remove from Saved",
+  "savePost": "Save post",
+  "dismissed": "dismissed",
+  "removeOfflineCopy": "✓ Remove offline copy",
+  "downloadAudioOffline": "⬇ Download audio offline",
+  "saveOffline": "⬇ Save offline",
+  "openOriginal": "↗ Open original",
+  "view": "View {0}",
+  "moreActions": "More actions",
+  "removeTag": "Remove tag",
+  "removeIcon": "×",
+  "addTag": "+ add tag",
+  "addTag2": "Add tag",
+  "pinned": "Pinned",
+  "regular": "Regular",
+  "quiet": "Quiet",
+  "bookmark": "Bookmark",
+  "pool": "Pool",
+  "garden": "Garden",
+  "sepia": "Sepia",
+  "eInk": "E-Ink",
+  "eInkDark": "E-Ink Dark",
+  "dusk": "Dusk",
+  "midnight": "Midnight",
+  "unreachable": " ({0} unreachable)",
+  "fetchingFeeds": "Fetching feeds… {0} / {1}{2}",
+  "somethingWentWrong": "Something went wrong",
+  "feedOrder": "Feed order",
+  "chronological": "Chronological",
+  "readingGarden": "Reading Garden",
+  "continueReading": "Continue",
+  "recent": "Recent",
+  "quietDigest": "Quiet / Digest",
+  "allCaughtUp": "All caught up",
+  "emptyFeedHint": "No unread posts right now. Refresh your feeds or browse any blog from the Shelf tab.",
+  "noSavedOrOfflinePosts": "No saved or offline posts yet",
+  "click": "Click",
+  "or": "or",
+  "saveOffline2": "••• → Save offline",
+  "onAnyArticleOrPodcast": "on any article or podcast — or sync your starred posts from Miniflux on the Subscriptions tab.",
+  "downloadedForOffline": "Downloaded for Offline ({0})",
+  "pinnedInOfflineVault": "Pinned in offline vault",
+  "savedPosts": "Saved Posts ({0})",
+  "noDate": "—",
+  "blogsAlphabetical": "{0} blogs · alphabetical",
+  "weeklyRate": "~{0}/wk",
+  "groupedFromHighFrequencyFeeds": "Grouped from High-Frequency Feeds",
+  "bundledSoProlificBlogsDon": "Bundled so prolific blogs don't take over",
+  "onlyFromPoolsYouAdded": "Only from pools you added",
+  "fromSiteWideSharedPools": "From shared pools",
+  "discoveryPicksMixedInUp": "✦ {0} Discovery picks mixed in · up to {1}/day · {2}",
+  "nothingQueuedRightNow": "Nothing queued right now",
+  "readSaveOrDismissA": "Read, save, or dismiss a few posts, or refresh your feeds.",
+  "gardenPrivacy": "uses your account data to select items for you. Calm Reader does not sell your data or send it to advertisers.",
+  "settingsAndPrivacy": "Settings and privacy",
+  "freshness": "Freshness",
+  "topicMatch": "Topic match",
+  "feedRatings": "Feed ratings",
+  "feedReading": "Feed reading",
+  "explorationSlots": "Exploration slots",
+  "subscriptionLevel": "Subscription level",
+  "author": "Author",
+  "format": "Format",
+  "recentTopics": "Recent topics",
+  "session": "Session",
+  "relatedConcepts": "Related concepts",
+  "repeatExposure": "Repeat exposure",
+  "diversity": "Diversity",
+  "trained": "trained",
+  "warmingUp": "warming up",
+  "rankingHeader": "{0} · {1} picks from {2} sources · Topic model {3}",
+  "eligibilitySummary": "{0} eligible · Excluded: {1} by subscription, {2} by history, {3} by rules",
+  "explorationComparison": "Exploration: {0} of {1} target slots. Compared with baseline-1, {2} top positions changed (baseline: {3} sources).",
+  "scoreSummary": "{0} content scores near ±1. Top {1} positions compared:",
+  "signalSummary": "{0}: active on {1} picks · mean {2} · {3} positions changed without it",
+  "weekOfUTC": "Week of {0} UTC · {1}",
+  "insufficientData": "{0} — insufficient data",
+  "rankingSummary": "Trained: {0}% · Eligible: {1}% · Distinct sources per pick: {2}% · Saturated: {3}%",
+  "weeklyExploration": "Exploration: {0}% vs {1}% requested · {2}% of top positions differ from baseline",
+  "surpriseBoost": "Surprise boost",
+  "weeklySignalSummary": "{0}: active on {1}% · {2}% of top positions changed without it",
+  "outcomeSummary": "{0} ({1}+ accounts, {2}+ views): {3}% positive ±{4} pts · {5}% meaningful reads · {6}% saved · {7}% dismissed · {8}% subscribed",
+  "preparingReport": "Preparing report…",
+  "lobsters": "Lobsters",
+  "hackerNewsBest": "Hacker News (Best)",
+  "kagiSmallWeb": "Kagi Small Web",
+  "bearblogDiscover": "BearBlog Discover",
+  "substackTech": "Substack: Tech",
+  "substackScience": "Substack: Science",
+  "substackHistory": "Substack: History",
+  "substackCulture": "Substack: Culture",
+  "interestedIn": "Interested in:",
+  "tendsToDismiss": "Tends to dismiss:",
+  "learnedContentProfile": "Learned Content Profile",
+  "readSavedDismissed": "{0} read/saved/★ · {1} dismissed",
+  "profileDescription": "This server uses titles, tags and excerpts from your library to find topics that interest you.",
+  "startYourProfile": "Start your profile:",
+  "addAnInterestSaveOr": "add an interest, save or rate a story, or spend time reading. You don’t have to dismiss anything.",
+  "readingOff": "Reading off",
+  "off": "Off",
+  "day": "{0}/day",
+  "recommendationsCanDrawFromAny": "Recommendations can draw from any pool contributed to this server's shared discovery pool.",
+  "optedOutOfOtherMembers": "Opted out of other members' pools — recommendations will only come from pools you added yourself.",
+  "poolAdded": "✓ {0}",
+  "you": "you",
+  "by": "by {0}",
+  "shared": "shared",
+  "clickToRemoveThisDiscovery": "Click to remove this Discovery Pool",
+  "sharedPoolContributedBy": "Shared pool contributed by {0}",
+  "account": "Account",
+  "eGSqliteIndexesHandmade": "e.g. sqlite indexes, handmade bikes, compilers, urban history",
+  "eGSubstackDesignSubstack": "e.g. substack:design, substack:recs:construction-physics.com, r/bikepacking…",
+  "tokenNameEGPi": "Token name (e.g. Pi Agent)",
+  "appearanceAlgorithm": "Appearance & Algorithm",
+  "backToFeed": "← Back to Feed",
+  "dataSettings": "How Reading Garden uses your data",
+  "colorScheme": "Color Scheme",
+  "bringYourOwnAlgorithm": "Bring Your Own Algorithm",
+  "balancedPreset": "Balanced",
+  "mixOfReadingHabitsRatings": "Mix of reading habits, ratings and freshness with about seven surprises per 20 picks",
+  "deepCutsSurprises": "Deep Cuts & Surprises",
+  "boostsQuietUnderReadBlogs": "Boosts quiet, under-read blogs and timeless topics",
+  "freshFavorites": "Fresh Favorites",
+  "recentPostsFromTopicsAnd": "Recent posts from topics and writers you reliably read",
+  "pureExplicit": "Pure Explicit",
+  "onlyTrustsYourExplicitRatings": "Only trusts your explicit ★ / ☹ ratings and saves",
+  "signalBlendEngagementSlider": "Signal Blend (Engagement Slider)",
+  "explicitRatingsSaves": "Explicit ratings & saves",
+  "balanced": "Balanced",
+  "maximumReadingInfluence": "Maximum reading influence",
+  "freshnessVsEvergreen": "Freshness vs. Evergreen",
+  "freshnessWeight": "{0}% freshness weight",
+  "evergreenTopicFirst": "Evergreen / topic-first",
+  "newestPostsFirst": "Newest posts first",
+  "serendipityPleasantSurprises": "Serendipity (Pleasant Surprises)",
+  "explorationTarget": "{0}% exploration target",
+  "reservesSpaceForAdjacentTopics": "Reserves space for adjacent topics, overlooked sources and wild cards when available. Separate from the daily Discovery limit.",
+  "stickToKnownFavorites": "Stick to known favorites",
+  "occasionalWildcard": "Occasional wildcard",
+  "exploreQuietBlogs": "Explore quiet blogs",
+  "maxMainPicksPerBlog": "Max main picks per blog",
+  "highFrequencyBlogs3Wk": "High-frequency blogs (3+/wk) are always capped at 1 main pick and grouped cleanly below.",
+  "discoveryLimit": "Discovery: Daily limit",
+  "discoveryPoolsAreSharedAcross": "Discovery Pools are shared across everyone on this server (like Scour) — sources contributed by other members can surface articles tailored to your personal interests without cluttering your main feed. Prefer to only see suggestions from pools you personally added? Switch the scope below.",
+  "discoverySourceScope": "Discovery Source Scope",
+  "siteWideSharedPools": "Site-wide shared pools",
+  "onlyPoolsIAdded": "Only pools I added",
+  "interestTopicsScourStyle": "Interest Topics (Scour-style)",
+  "save": "Save",
+  "starterDiscoveryPools1Click": "Starter Discovery Pools (1-click opt-in)",
+  "addPool": "Add Pool",
+  "pullWriterToWriterRecommendations": "Pull writer-to-writer recommendations from Substack authors you already follow:",
+  "scanMySubstackRecommendations": "+ Scan my Substack recommendations",
+  "accountPortableData": "Account & Portable Data",
+  "yourFeedsTagsRulesAnd": "Your feeds, tags, rules, and ML history live in your own standalone SQLite file.",
+  "downloadSQLiteDB": "Download SQLite DB ↓",
+  "signOut": "Sign out",
+  "apiMCPAgents": "API & MCP (Agents)",
+  "connectAIAgentsOrScripts": "Connect AI agents or scripts via MCP Streamable HTTP at",
+  "mcp": "{0}/mcp",
+  "orAny": "or any",
+  "api": "/api/*",
+  "endpointUsing": "endpoint using",
+  "authorizationBearerLtTokenGt": "Authorization: Bearer &lt;token&gt;",
+  "readOnly": "Read-only",
+  "readWriteCurate": "Read & Write (curate)",
+  "createToken": "Create token",
+  "loadingTokens": "Loading tokens…",
+  "confirmPreferenceReset": "Reset your preferences? Reading Garden will ignore past reading, ratings, saves and views when it learns your interests. Your library and settings will not change.",
+  "learnedPreferencesReset": "Learned preferences reset",
+  "appliedPreset": "Applied \"{0}\" preset",
+  "readingStrengthValue": "{0}% reading strength",
+  "pluralSuffix": "s",
+  "maxPickPerBlog": "Max {0} pick{1} per blog",
+  "discoveryTurnedOff": "Discovery turned off",
+  "discoverySetToDay": "Discovery set to {0}/day",
+  "usingOnlyPoolsYouAdded": "Using only pools you added",
+  "usingSiteWideSharedPools": "Using site-wide shared pools",
+  "interestTopicsSaved": "Interest topics saved",
+  "addingDiscoveryPoolFetching": "Adding Discovery Pool & fetching…",
+  "addedDiscoveryPool": "Added Discovery Pool: {0}",
+  "scanning": "Scanning…",
+  "addedWriterRecommendationPoolFetching": "Added {0} writer recommendation pool{1}! Fetching posts…",
+  "checkedSubstackFeedsNoNew": "Checked {0} Substack feeds — no new recommendation pools found",
+  "sharedDiscoveryPoolRemoved": "Shared Discovery Pool removed",
+  "noAPITokensYet": "No API tokens yet.",
+  "lastUsed": "last used {0}",
+  "neverUsed": "never used",
+  "revoke": "Revoke",
+  "tokenRevoked": "Token revoked",
+  "copyThisTokenNow": "Copy this token now",
+  "tokenWarning": "(it won't be shown again):",
+  "copy": "Copy",
+  "copiedToken": "Copied token",
+  "remove": "Remove",
+  "resetPassword": "Reset password",
+  "enterNewPasswordFor4": "Enter new password for {0} (4+ characters):",
+  "passwordResetFor": "Password reset for {0}",
+  "deleteThisUserAccount": "Delete this user account?",
+  "userRemoved": "User removed",
+  "userCreated": "User created",
+  "disconnect": "Disconnect",
+  "savedAPIKeyLeaveBlank": "Saved API key (leave blank to reuse)",
+  "minifluxAPIKeyXAuth": "Miniflux API Key (X-Auth-Token)",
+  "filterRule": " · {0} filter rule{1}",
+  "removeSubscription": "Remove subscription",
+  "lastPublished": "{0}Last published {1}\n                    {2}\n                    {3}",
+  "noSubscriptionsYet": "No subscriptions yet.",
+  "httpsDynomightNet": "https://dynomight.net",
+  "httpsMinifluxExampleCom": "https://miniflux.example.com",
+  "importExportOPML": "Import / Export OPML",
+  "bringYourExistingSubscriptionsFrom": "Bring your existing subscriptions from any feed reader. Folder names are preserved.",
+  "dropAn": "Drop an",
+  "opml": ".opml",
+  "substackCsv": "Substack .csv",
+  "fileHereOrClickTo": "file here, or click to choose",
+  "exportOPML": "Export OPML ↓",
+  "subscribeToABlog": "Subscribe to a blog",
+  "pasteABlogHomepageOr": "Paste a blog homepage or RSS/Atom URL. Autodiscovery finds the feed automatically.",
+  "add": "Add",
+  "syncReadUnreadFromMiniflux": "Sync read/unread from Miniflux",
+  "pullReadUnreadStatusAnd": "Pull read/unread status (and ★ starred posts) from your Miniflux instance using an API key (Settings → API Keys).",
+  "syncNow": "Sync now",
+  "alsoMarkPostsReadIn": "Also mark posts read in Miniflux when opened here",
+  "importAnyMissingFeedsFrom": "Import any missing feeds from Miniflux",
+  "allSubscriptions": "All Subscriptions ({0})",
+  "adjustSubscriptionLevelsWithoutUnsubscribing": "Adjust subscription levels without unsubscribing",
+  "syncingWithMiniflux": "Syncing with Miniflux…",
+  "feedsImported": ", {0} feeds imported",
+  "syncedPostsAcrossFeedsMarked": "Synced {0} posts across {1} feeds ({2} marked read, {3} marked unread, {4} ★ starred{5}).",
+  "minifluxSyncComplete": "Miniflux sync complete",
+  "minifluxDisconnected": "Miniflux disconnected",
+  "removeThisBlogAndIts": "Remove this blog and its saved posts?",
+  "subscriptionRemoved": "Subscription removed",
+  "filterThose": "Filter those",
+  "dismiss": "Dismiss",
+  "visitSite": "Visit site ↗",
+  "clickToRemoveFilter": "Click to remove filter",
+  "clickToRemoveThisFilter": "Click to remove this filter",
+  "filtered": "filtered: {0} ×",
+  "noPostsFetchedForThis": "No posts fetched for this blog yet.",
+  "backToMenu": "← Back to Feed",
+  "blogLastPublished": "Last published {0}\n              {1}",
+  "filterRulesInstantPreviewBelow": "Filter Rules (instant preview below)",
+  "hidePostsWhere": "Hide posts where",
+  "title": "Title",
+  "wordCount": "Word count",
+  "tag": "Tag",
+  "contains": "contains",
+  "doesnTContain": "doesn't contain",
+  "addRule": "Add rule",
+  "lessThan": "less than",
+  "moreThan": "more than",
+  "eG500": "e.g. 500",
+  "eGOpenThread": "e.g. Open Thread",
+  "filterRuleAdded": "Filter rule added",
+  "viaSource": "{0} (via {1})",
+  "words": "{0} words",
+  "authorByline": "By {0}",
+  "thisFeedOnlyProvidedA": "This feed only provided a link.",
+  "openOriginalPost": "Open original post ↗",
+  "originalSite": "original site",
+  "loadingFullArticleFrom": "Loading full article from {0}…",
+  "summaryOnlyFeedUseOriginal": "Summary-only feed — use Original ↗ above to read on the site.",
+  "saved": "🔖 Saved",
+  "saveBookmark": "🔖 Save",
+  "offline": "✓ Offline",
+  "downloadOffline": "⬇ Offline",
+  "loadingAudio": "Loading audio…",
+  "noAudioStreamFoundFor": "No audio stream found for this post",
+  "youtubeAudio": " · YouTube Audio",
+  "podcast": " · Podcast",
+  "podcastEpisode": "Podcast Episode",
+  "calmReader": "Calm Reader",
+  "offlineStorageRequiresHTTPSOr": "Offline storage requires HTTPS or localhost",
+  "fetching": "⬇ Fetching…",
+  "saving": "⬇ Saving…",
+  "failedToFetchArticle": "Failed to fetch article",
+  "downloadingAudioForOfflinePlayback": "Downloading audio for offline playback…",
+  "failedToDownloadAudio": "Failed to download audio",
+  "downloadProgress": "⬇ {0}%",
+  "podcastSavedForOfflinePlayback": "Podcast saved for offline playback",
+  "articleSavedForOfflineReading": "Article saved for offline reading",
+  "offlineDownloadFailed": "Offline download failed: {0}",
+  "removedFromOfflineStorage": "Removed from offline storage",
+  "playbackSpeed": "{0}×",
+  "dismissed2": "Dismissed · {0}",
+  "dismissedMarkedNotInterested": "Dismissed (marked not interested)",
+  "undo": "Undo",
+  "postRestored": "Post restored",
+  "subscribing": "Subscribing…",
+  "subscribed": "✓ Subscribed",
+  "subscribedTo": "Subscribed to {0}",
+  "savedPost": "Saved post",
+  "removedFromSaved": "Removed from Saved",
+  "openBlogToFilter": " (Open blog to filter)",
+  "setTo": "Set to {0}",
+  "importingOPML": "Importing OPML…",
+  "importedNewFeedsAlreadySubscribed": "Imported {0} new feeds ({1} already subscribed)",
+  "discoveringFeed": "Discovering feed…",
+  "refreshingFeedsInBackground": "Refreshing feeds in background…",
+  "noMatchesFor": "No matches for \"{0}\"",
+  "blogs": "Blogs",
+  "posts": "Posts",
+  "backOnline": "Back online",
+  "offlineModeCachedArticlesDownloaded": "Offline mode — cached articles & downloaded podcasts ready",
+  "passwordsDoNotMatch": "Passwords do not match",
+  "offlinePost": "Offline and post not downloaded.",
+  "offlineData": "Offline — no cached data yet."
+}
+  </script>
+  <script src="/static/app.js?ui=garden"></script>
 </body>
 </html>

@@ -167,6 +167,42 @@ func ParseTheme(raw string) (Theme, error) {
 	}
 }
 
+type DiscoveryScope string
+
+const (
+	DiscoveryScopeShared DiscoveryScope = "shared"
+	DiscoveryScopeMine   DiscoveryScope = "mine"
+)
+
+func ParseDiscoveryScope(raw string) (DiscoveryScope, error) {
+	switch DiscoveryScope(raw) {
+	case DiscoveryScopeShared, DiscoveryScopeMine:
+		return DiscoveryScope(raw), nil
+	default:
+		return "", fmt.Errorf("invalid discovery_scope: %q", raw)
+	}
+}
+
+type TokenScope string
+
+const (
+	ScopeRead      TokenScope = "read"
+	ScopeReadWrite TokenScope = "read_write"
+)
+
+func ParseTokenScope(raw string) (TokenScope, error) {
+	switch TokenScope(raw) {
+	case ScopeRead, ScopeReadWrite:
+		return TokenScope(raw), nil
+	default:
+		return "", fmt.Errorf("invalid token scope: %q (expected read or read_write)", raw)
+	}
+}
+
+func (s TokenScope) CanWrite() bool {
+	return s == ScopeReadWrite
+}
+
 // -----------------------------------------------------------------------------
 // 4. RefreshMachine — Thread-safe state machine for background feed refreshes
 // -----------------------------------------------------------------------------

@@ -119,14 +119,16 @@ type LearnedTopics struct {
 // over unigrams and bigrams. Feed identity is intentionally excluded so dismissing
 // off-topic posts on a blog does not penalize other topics on that same blog.
 type ContentClassifier struct {
-	alpha     float64
-	idf       map[string]float64
-	posCounts map[string]float64
-	negCounts map[string]float64
-	termLLR   map[string]float64
-	posDocs   int
-	negDocs   int
-	vocabSize int
+	profile       *tasteProfile
+	legacyHistory []Post
+	alpha         float64
+	idf           map[string]float64
+	posCounts     map[string]float64
+	negCounts     map[string]float64
+	termLLR       map[string]float64
+	posDocs       int
+	negDocs       int
+	vocabSize     int
 }
 
 func NewContentClassifier() *ContentClassifier {
@@ -134,10 +136,15 @@ func NewContentClassifier() *ContentClassifier {
 }
 
 func (c *ContentClassifier) IsTrained() bool {
+	if c.profile != nil {
+		return len(c.profile.terms) > 0
+	}
 	return c.posDocs >= 2 && c.negDocs >= 2 && c.vocabSize > 0
 }
 
-func (c *ContentClassifier) Fit(posts []Post, engagementSlider float64, interestTopics string) *ContentClassifier {
+// fitBaseline is retained for private shadow comparisons only.
+func (c *ContentClassifier) fitBaseline(posts []Post, engagementSlider float64, interestTopics string) *ContentClassifier {
+	c.legacyHistory = posts
 	slider := clamp01(engagementSlider)
 	docFreq := map[string]int{}
 	extracted := make([]map[string]float64, len(posts))
@@ -236,6 +243,9 @@ type scoredTerm struct {
 }
 
 func (c *ContentClassifier) Predict(post Post) ContentPrediction {
+	if c.profile != nil {
+		return c.profile.predict(post).ContentPrediction
+	}
 	if !c.IsTrained() {
 		return ContentPrediction{}
 	}
@@ -290,6 +300,9 @@ func (c *ContentClassifier) Predict(post Post) ContentPrediction {
 }
 
 func (c *ContentClassifier) TopLearnedTopics(limit int) LearnedTopics {
+	if c.profile != nil {
+		return c.profile.top(limit)
+	}
 	if !c.IsTrained() {
 		return LearnedTopics{
 			Trained:      false,

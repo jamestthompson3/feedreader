@@ -215,7 +215,7 @@ func extractCandidatePhrases(title string) []string {
 }
 
 // -----------------------------------------------------------------------------
-// Views: Hybrid Menu, Shelf, Chef's Choice, Prolific Groups, Discovery
+// Views: Hybrid Menu, Shelf, Reading Garden, Prolific Groups, Discovery
 // -----------------------------------------------------------------------------
 
 type MenuBlog struct {
@@ -379,6 +379,9 @@ func BuildShelfView(feeds []Feed, postsByFeed map[int64][]Post) []ShelfBucket {
 }
 
 type AlgorithmConfig struct {
+	NoSession        bool
+	Semantics        bool
+	Policy           *selectionPolicy
 	EngagementSlider float64
 	RecencyWeight    float64
 	Serendipity      float64
@@ -395,9 +398,19 @@ func BuildChefsChoice(
 	classifier *ContentClassifier,
 	limit int,
 ) []Post {
-	slider := clamp01(cfg.EngagementSlider)
-	recW := clamp01(cfg.RecencyWeight)
-	serend := math.Max(0, math.Min(0.6, cfg.Serendipity))
+	return rankChefsChoice(feeds, allPosts, rulesByFeed, cfg, classifier, limit, nil)
+}
+
+func rankChefsChoice(
+	feeds []Feed,
+	allPosts []Post,
+	rulesByFeed map[int64][]FilterRule,
+	cfg AlgorithmConfig,
+	classifier *ContentClassifier,
+	limit int,
+	diagnostics *rankDiagnostics,
+) []Post {
+	serend := min(.6, clamp01(cfg.Serendipity))
 	capPerBlog := max(1, min(5, cfg.MaxPerBlog))
 
 	feedMap := map[int64]Feed{}
@@ -405,101 +418,59 @@ func BuildChefsChoice(
 		feedMap[f.ID] = f
 	}
 	if classifier == nil {
-		classifier = NewContentClassifier().Fit(allPosts, slider, cfg.InterestTopics)
+		classifier = NewContentClassifier().fitProfile(allPosts, cfg, time.Now().UTC())
+	}
+	if classifier.profile != nil && cfg.Policy == nil {
+		cfg.Policy = &selectionPolicy{budget: serend}
 	}
 
-	feedExp := map[int64][]float64{}
-	feedImp := map[int64][]float64{}
-	feedOpened := map[int64]int{}
-
-	for _, p := range allPosts {
-		if p.Rating == 1 {
-			feedExp[p.FeedID] = append(feedExp[p.FeedID], 1.0)
-		} else if p.Rating == -1 && p.State != PostDismissed {
-			feedExp[p.FeedID] = append(feedExp[p.FeedID], -0.35)
-		}
-		if p.State == PostInProgress || p.State == PostRead {
-			feedOpened[p.FeedID]++
-			imp := math.Min(1.0, 0.25+0.55*p.ReadProgress+0.20*math.Min(1.0, p.ReadSeconds/120.0))
-			feedImp[p.FeedID] = append(feedImp[p.FeedID], imp)
-		}
-	}
-
+	baseline := newBaselineScorer(classifier)
 	now := time.Now().UTC()
 	dayKey := now.Format("2006-01-02")
 	rates := prolificFeedRates(allPosts, now)
 
-	type scoredPost struct {
-		score float64
-		post  Post
-	}
-	var cands []scoredPost
+	var cands []rankCandidate
+	var funnel candidateFunnel
 
 	for _, p := range allPosts {
 		feed, ok := feedMap[p.FeedID]
 		if !ok || !feed.Level.VisibleInChefsChoice() {
+			funnel.Hidden++
 			continue
 		}
 		if p.Rating == -1 || p.State == PostDismissed || p.State == PostRead || p.ReadProgress >= 0.85 {
+			funnel.History++
 			continue
 		}
 		if len(EvaluateRules(p, rulesByFeed[p.FeedID])) > 0 {
+			funnel.Rules++
 			continue
 		}
 
-		expF := smoothedAvg(feedExp[p.FeedID], 1.5)
-		impF := smoothedAvg(feedImp[p.FeedID], 2.0)
-		feedAff := (1.0-slider)*expF + slider*impF
-
-		pred := classifier.Predict(p)
-		aff := feedAff
-		if classifier.IsTrained() {
-			aff = 0.75*pred.Score + 0.25*feedAff
+		cap := capPerBlog
+		if rates[p.FeedID] >= 3.0 {
+			cap = 1
 		}
-
 		age := ageDays(postTimestamp(p), now)
-		recency := math.Exp(-age / 12.0)
-
-		surpriseBoost := 0.0
-		if serend > 0 && feedOpened[p.FeedID] <= 1 && rates[p.FeedID] < 3.0 && pred.Score >= -0.05 {
-			surpriseBoost = serend * (0.45 + 0.85*dailyJitter(p.ID, dayKey))
+		if classifier.profile != nil {
+			cands = append(cands, classifier.profile.candidate(p, feed, cfg, age, dayKey, cap))
+			continue
 		}
-
-		levelBoost := 0.0
-		if feed.Level == LevelPinned {
-			levelBoost = 0.35
-		} else if feed.Level == LevelQuiet {
-			levelBoost = -0.25
-		}
-
-		score := (recW*0.9)*recency + 1.35*aff + surpriseBoost + levelBoost
-		sc := math.Round(pred.Score*1000) / 1000
-		p.PickScore = math.Round(score*1000) / 1000
-		p.PickReason = explainPick(expF, impF, pred.Score, pred.PositiveTerms, feed.Level, age, slider, surpriseBoost >= 0.22 && pred.Score < 0.25)
-		p.ContentScore = &sc
-		p.PositiveTerms = pred.PositiveTerms
-		p.NegativeTerms = pred.NegativeTerms
-		cands = append(cands, scoredPost{score: score, post: p})
+		cands = append(cands, baseline.candidate(p, feed, cfg, age, rates[p.FeedID], dayKey, cap))
 	}
 
-	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
-
-	chosen := []Post{}
-	perFeed := map[int64]int{}
-	for _, c := range cands {
-		fid := c.post.FeedID
-		fCap := capPerBlog
-		if rates[fid] >= 3.0 {
-			fCap = 1
-		}
-		if perFeed[fid] >= fCap {
-			continue
-		}
-		perFeed[fid]++
-		chosen = append(chosen, c.post)
-		if len(chosen) >= limit {
-			break
-		}
+	choose := selectRanked
+	if cfg.Policy != nil {
+		choose = cfg.Policy.selectList
+	}
+	selected := choose(cands, limit, signalCount)
+	if diagnostics != nil {
+		funnel.Eligible = len(cands)
+		*diagnostics = measureRanking(cands, selected, funnel, classifier.IsTrained(), cfg.Policy)
+	}
+	chosen := make([]Post, len(selected))
+	for i, index := range selected {
+		chosen[i] = cands[index].post
 	}
 	return chosen
 }
@@ -568,12 +539,14 @@ func BuildProlificGroups(
 }
 
 func BuildDiscoveryPicks(
-	feeds []Feed,
-	allPosts []Post,
+	userFeeds []Feed,
+	poolFeedsList []Feed,
+	poolPosts []Post,
 	rulesByFeed map[int64][]FilterRule,
 	classifier *ContentClassifier,
 	budget int,
 	interestTopics string,
+	feedback map[string]DiscoveryFeedback,
 ) []Post {
 	capN := max(0, min(5, budget))
 	if capN == 0 {
@@ -581,12 +554,18 @@ func BuildDiscoveryPicks(
 	}
 
 	poolFeeds := map[int64]Feed{}
-	subHosts := map[string]bool{}
-	for _, f := range feeds {
+	for _, f := range poolFeedsList {
 		if f.Level.IsDiscoveryPool() {
 			poolFeeds[f.ID] = f
-		} else if h := extractHost(f.SiteURL); h != "" {
-			subHosts[h] = true
+		}
+	}
+	subHosts := map[string]bool{}
+	for _, f := range userFeeds {
+		// Saving or rating one Discovery story is not a subscription to its host.
+		if !f.Level.IsDiscoveryPool() && !strings.HasPrefix(f.FeedURL, "discovery://") {
+			if h := extractHost(f.SiteURL); h != "" {
+				subHosts[h] = true
+			}
 		}
 	}
 	if len(poolFeeds) == 0 {
@@ -607,9 +586,13 @@ func BuildDiscoveryPicks(
 	}
 	var scored []scoredPost
 
-	for _, p := range allPosts {
+	for _, p := range poolPosts {
 		feed, ok := poolFeeds[p.FeedID]
-		if !ok || p.State != PostUnread || p.Rating == -1 {
+		if !ok || p.Rating == -1 {
+			continue
+		}
+		// Skip posts this specific user has already dismissed or opened
+		if fb, hasFB := feedback[strings.ToLower(strings.TrimSpace(p.URL))]; hasFB && (fb.Status == "dismissed" || fb.Status == "opened") {
 			continue
 		}
 		if len(EvaluateRules(p, rulesByFeed[p.FeedID])) > 0 {
@@ -660,6 +643,7 @@ func BuildDiscoveryPicks(
 
 		sc := math.Round(pred.Score*1000) / 1000
 		p.IsDiscovery = true
+		p.Strategy = strategies[poolStrategy]
 		p.DiscoverySource = feed.Title
 		p.PickScore = math.Round(score*1000) / 1000
 		p.PickReason = reason

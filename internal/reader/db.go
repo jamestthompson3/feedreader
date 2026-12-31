@@ -11,13 +11,21 @@ import (
 )
 
 var DefaultSettings = map[string]string{
+	"share_rank_stats":  "false",
+	"learn_reading":     "true",
+	"learn_session":     "true",
+	"learn_exposure":    "false",
+	"local_semantics":   "false",
+	"share_outcomes":    "false",
+	"experiment":        "off",
 	"engagement_slider": "0.55",
 	"posts_per_blog":    "3",
 	"feed_order":        string(OrderChronological),
 	"recency_weight":    "0.45",
-	"serendipity":       "0.20",
+	"serendipity":       "0.35",
 	"max_per_blog":      "2",
 	"discovery_per_day": "2",
+	"discovery_scope":   string(DiscoveryScopeShared),
 	"interest_topics":   "",
 	"theme":             string(ThemePaper),
 }
@@ -37,11 +45,17 @@ type Feed struct {
 	FetchError      string    `json:"fetch_error"`
 	IconMime        string    `json:"icon_mime"`
 	Tags            []string  `json:"tags"`
+	AddedBy         string    `json:"added_by,omitempty"`
 	CreatedAt       string    `json:"created_at"`
 	RuleCount       int       `json:"rule_count,omitempty"`
 }
 
 type Post struct {
+	votedAt         string
+	driver          int
+	Ticket          string        `json:"ticket,omitempty"`
+	Position        int           `json:"position,omitempty"`
+	Strategy        string        `json:"strategy,omitempty"`
 	ID              int64         `json:"id"`
 	FeedID          int64         `json:"feed_id"`
 	GUID            string        `json:"guid"`
@@ -102,6 +116,10 @@ type MinifluxStateUpdate struct {
 }
 
 const schemaSQL = `
+CREATE TABLE IF NOT EXISTS rank_samples (
+    week TEXT PRIMARY KEY, version TEXT NOT NULL, summary TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS feeds (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -118,6 +136,7 @@ CREATE TABLE IF NOT EXISTS feeds (
     icon_data BLOB,
     icon_mime TEXT NOT NULL DEFAULT '',
     tags_json TEXT NOT NULL DEFAULT '[]',
+    added_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -163,6 +182,14 @@ CREATE TABLE IF NOT EXISTS dismissed_suggestions (
     PRIMARY KEY (feed_id, signature)
 );
 
+CREATE TABLE IF NOT EXISTS discovery_feedback (
+    url TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -175,7 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_filter_rules_feed ON filter_rules(feed_id);
 
 const feedSelectCols = `id, title, feed_url, site_url, description, folder, level,
 	etag, last_modified, last_fetched_at, last_published_at,
-	fetch_error, icon_mime, tags_json, created_at`
+	fetch_error, icon_mime, tags_json, added_by, created_at`
 
 const postMetaCols = `p.id, p.feed_id, p.guid, p.title, p.url, p.author, p.published_at,
 	p.fetched_at, p.summary, p.word_count, p.tags_json, p.state,
@@ -188,7 +215,8 @@ func UTCNowISO() string {
 }
 
 type DB struct {
-	sql *sql.DB
+	poolMetrics *analyticsDB // Set only on the shared Discovery database.
+	sql         *sql.DB
 }
 
 func OpenDB(path string) (*DB, error) {
@@ -233,6 +261,7 @@ func (d *DB) initSchema() error {
 		"icon_data": "ALTER TABLE feeds ADD COLUMN icon_data BLOB",
 		"icon_mime": "ALTER TABLE feeds ADD COLUMN icon_mime TEXT NOT NULL DEFAULT ''",
 		"tags_json": "ALTER TABLE feeds ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
+		"added_by":  "ALTER TABLE feeds ADD COLUMN added_by TEXT NOT NULL DEFAULT ''",
 	}
 	if err := d.ensureColumns("feeds", feedMigrations); err != nil {
 		return err
@@ -267,7 +296,8 @@ func (d *DB) initSchema() error {
 			return err
 		}
 	}
-	return nil
+	_, err := d.sql.Exec(learningSchema)
+	return err
 }
 
 func (d *DB) ensureColumns(table string, migrations map[string]string) error {
@@ -356,7 +386,7 @@ func scanFeed(scanner interface{ Scan(...any) error }) (Feed, error) {
 	err := scanner.Scan(
 		&f.ID, &f.Title, &f.FeedURL, &f.SiteURL, &f.Description, &f.Folder, &levelStr,
 		&f.ETag, &f.LastModified, &lastFetched, &lastPub,
-		&f.FetchError, &f.IconMime, &tagsJSON, &f.CreatedAt,
+		&f.FetchError, &f.IconMime, &tagsJSON, &f.AddedBy, &f.CreatedAt,
 	)
 	if err != nil {
 		return f, err
@@ -460,6 +490,11 @@ func (d *DB) UpdateFeedMeta(feedID int64, title *string, siteURL, description, e
 
 func (d *DB) UpdateFeedFetchStatus(feedID int64, lastFetched, fetchErr string) error {
 	_, err := d.sql.Exec("UPDATE feeds SET last_fetched_at = ?, fetch_error = ? WHERE id = ?", lastFetched, fetchErr, feedID)
+	return err
+}
+
+func (d *DB) SetFeedAddedBy(feedID int64, username string) error {
+	_, err := d.sql.Exec("UPDATE feeds SET added_by = ? WHERE id = ?", strings.TrimSpace(username), feedID)
 	return err
 }
 
@@ -848,6 +883,41 @@ func (d *DB) TransitionPostDismiss(postID int64, dismissed bool) (*Post, error) 
 	return d.GetPost(postID)
 }
 
+// Discovery IDs belong to a separate database. Find the exact portable copy,
+// including older saves outside the feed's most recent page. A URL identifies
+// the same story across pools whose feed-local GUIDs need not be unique.
+func (d *DB) discoveryCopy(dp *Post, create bool) (*Post, error) {
+	host := extractHost(dp.URL)
+	title := firstNonEmpty(host, dp.FeedTitle)
+	feedURL := "discovery://" + title
+	guid := firstNonEmpty(dp.URL, dp.GUID)
+	var id int64
+	err := d.sql.QueryRow(`SELECT p.id FROM posts p JOIN feeds f ON f.id=p.feed_id
+		WHERE f.feed_url=? AND p.url=? AND (p.url<>'' OR p.guid=?) LIMIT 1`, feedURL, dp.URL, guid).Scan(&id)
+	if err == nil {
+		return d.GetPost(id)
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+	if !create {
+		return nil, nil
+	}
+	feed, _, err := d.UpsertFeed(feedURL, title, "https://"+host, "", "Discovered", LevelBookmark)
+	if err != nil {
+		return nil, err
+	}
+	copyPost := *dp
+	copyPost.GUID = guid
+	if _, err := d.UpsertPosts(feed.ID, []Post{copyPost}); err != nil {
+		return nil, err
+	}
+	if err := d.sql.QueryRow(`SELECT id FROM posts WHERE feed_id=? AND guid=?`, feed.ID, guid).Scan(&id); err != nil {
+		return nil, err
+	}
+	return d.GetPost(id)
+}
+
 func (d *DB) SetPostSaved(postID int64, saved bool) (*Post, error) {
 	cur, err := d.GetPost(postID)
 	if err != nil || cur == nil {
@@ -1052,6 +1122,59 @@ func (d *DB) ListDismissedSuggestions(feedID int64) (map[string]bool, error) {
 
 func (d *DB) DismissSuggestion(feedID int64, sig string) error {
 	_, err := d.sql.Exec("INSERT OR IGNORE INTO dismissed_suggestions (feed_id, signature) VALUES (?, ?)", feedID, sig)
+	return err
+}
+
+// DiscoveryFeedback records per-user dismiss/open state for shared discovery.db posts
+// inside each user's portable SQLite database.
+type DiscoveryFeedback struct {
+	createdAt string
+	URL       string
+	Status    string // "dismissed" | "opened"
+	Title     string
+	Summary   string
+}
+
+func (d *DB) SetDiscoveryFeedback(postURL, status, title, summary string) error {
+	u := strings.TrimSpace(postURL)
+	if u == "" {
+		return nil
+	}
+	if status == "" {
+		_, err := d.sql.Exec("DELETE FROM discovery_feedback WHERE url = ?", u)
+		return err
+	}
+	_, err := d.sql.Exec(`
+		INSERT INTO discovery_feedback (url, status, title, summary, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET status = excluded.status, created_at = excluded.created_at`,
+		u, status, title, summary, UTCNowISO(),
+	)
+	return err
+}
+
+func (d *DB) ListDiscoveryFeedback() (map[string]DiscoveryFeedback, error) {
+	rows, err := d.sql.Query("SELECT url, status, title, summary, created_at FROM discovery_feedback")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]DiscoveryFeedback{}
+	for rows.Next() {
+		var fb DiscoveryFeedback
+		if err := rows.Scan(&fb.URL, &fb.Status, &fb.Title, &fb.Summary, &fb.createdAt); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(fb.URL)] = fb
+	}
+	return out, nil
+}
+
+// ExportSnapshot writes a clean, self-contained SQLite copy using VACUUM INTO
+// so the user can take their entire database to another instance/app.
+func (d *DB) ExportSnapshot(destPath string) error {
+	escaped := strings.ReplaceAll(destPath, "'", "''")
+	_, err := d.sql.Exec(fmt.Sprintf("VACUUM INTO '%s'", escaped))
 	return err
 }
 

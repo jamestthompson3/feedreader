@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,16 @@ func TestOPMLAndSubstackCSVImport(t *testing.T) {
 	if subFeeds[1].FeedURL != "https://www.astralcodexten.com/feed" {
 		t.Fatalf("unexpected custom domain feed URL: %s", subFeeds[1].FeedURL)
 	}
+
+	// Substack Discovery Pool shorthand parsing (categories & writer recommendations)
+	u1, t1, ok1 := ParseSubstackDiscoveryInput("substack:technology")
+	if !ok1 || u1 != "substack:category:technology" || t1 != "Substack: Technology" {
+		t.Fatalf("unexpected category parse: %q %q %v", u1, t1, ok1)
+	}
+	u2, t2, ok2 := ParseSubstackDiscoveryInput("substack:recs:https://www.construction-physics.com/")
+	if !ok2 || u2 != "substack:recs:construction-physics.com" || !strings.Contains(t2, "construction-physics.com") {
+		t.Fatalf("unexpected recs parse: %q %q %v", u2, t2, ok2)
+	}
 }
 
 func TestSanitizeHTMLAndArticleExtraction(t *testing.T) {
@@ -163,7 +175,7 @@ func TestContentClassifierAndDiscoveryPools(t *testing.T) {
 	feeds, _ := db.ListFeeds()
 	allPosts, _ = db.ListAllPostsMeta(100)
 	clf = NewContentClassifier().Fit(allPosts, 0.55, "sqlite indexes")
-	disc := BuildDiscoveryPicks(feeds, allPosts, map[int64][]FilterRule{}, clf, 2, "sqlite indexes")
+	disc := BuildDiscoveryPicks(feeds, feeds, allPosts, map[int64][]FilterRule{}, clf, 2, "sqlite indexes", map[string]DiscoveryFeedback{})
 	if len(disc) != 2 || disc[0].DiscoverySource == disc[1].DiscoverySource {
 		t.Fatalf("expected 2 diverse discovery picks, got %+v", disc)
 	}
@@ -230,74 +242,323 @@ func TestMinifluxSync(t *testing.T) {
 	}
 }
 
-func TestHTTPBootstrapPWAAndMutations(t *testing.T) {
+func TestMultiUserAuthIsolationSharedDiscoveryAndDBExport(t *testing.T) {
 	dir := t.TempDir()
-	db, err := OpenDB(filepath.Join(dir, "http.db"))
+	sysDB, err := OpenSystemDB(filepath.Join(dir, "system.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer sysDB.Close()
 
-	f, _, _ := db.UpsertFeed("https://a.example/rss", "Blog A", "https://a.example", "", "", LevelRegular)
-	_, _ = db.UpsertPosts(f.ID, []Post{
-		{GUID: "a1", Title: "Hello World", ContentHTML: "<p>Full body</p>", WordCount: 400, PublishedAt: strPtr("2026-03-10T10:00:00Z")},
+	spaces, err := NewSpaceManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spaces.CloseAll()
+
+	discDB, err := OpenDB(filepath.Join(dir, "discovery.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer discDB.Close()
+
+	// Seed admin (alice) and member (bob)
+	alice, err := sysDB.CreateUser("alice", "alice-pass", RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := sysDB.CreateUser("bob", "bob-pass", RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a feed only in Alice's personal DB
+	aliceSpace, err := spaces.Get(alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _, _ := aliceSpace.DB.UpsertFeed("https://a.example/rss", "Alice Blog", "https://a.example", "", "", LevelRegular)
+	_, _ = aliceSpace.DB.UpsertPosts(f.ID, []Post{
+		{GUID: "a1", Title: "Hello World", ContentHTML: "<p>Full body</p>", WordCount: 400, PublishedAt: strPtr(time.Now().UTC().Format(time.RFC3339))},
 	})
-	posts, _ := db.ListPostsForFeed(f.ID, 10)
-	pid := posts[0].ID
 
-	srv := NewServer(db, NewFetcher(), NewAudioManager(filepath.Join(dir, "data")), web.StaticFS())
+	// Seed a shared Discovery Pool in discovery.db (contributed by Alice)
+	pool, _, _ := discDB.UpsertFeed("https://lobste.rs/rss", "Lobsters", "https://lobste.rs", "", "", LevelPool)
+	_ = discDB.SetFeedAddedBy(pool.ID, "alice")
+	_, _ = discDB.UpsertPosts(pool.ID, []Post{
+		{GUID: "d1", Title: "Shared Discovery Essay", URL: "https://indie.example/essay", Summary: "Great read", WordCount: 1500, PublishedAt: strPtr(time.Now().UTC().Format(time.RFC3339))},
+	})
+	discPosts, _ := discDB.ListPostsForFeed(pool.ID, 5)
+	discPostID := discPosts[0].ID
+
+	srv := NewServer(sysDB, spaces, discDB, NewFetcher(), NewAudioManager(dir), web.StaticFS())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// PWA manifest & SW
-	resp, err := http.Get(ts.URL + "/manifest.webmanifest")
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("manifest failed: %v", err)
+	// 1. Unauthenticated /api/bootstrap -> 401; PWA manifest & SW remain public
+	if resp, err := http.Get(ts.URL + "/api/bootstrap"); err != nil || resp.StatusCode != 401 {
+		t.Fatalf("expected 401 unauthenticated, got %v (%v)", resp, err)
 	}
-	resp.Body.Close()
-
-	swResp, err := http.Get(ts.URL + "/sw.js")
-	if err != nil || swResp.StatusCode != 200 || swResp.Header.Get("Service-Worker-Allowed") != "/" {
-		t.Fatalf("sw.js failed: %v", err)
-	}
-	swResp.Body.Close()
-
-	// Bootstrap + Offline text bundle
-	bootResp, err := http.Get(ts.URL + "/api/bootstrap")
-	if err != nil || bootResp.StatusCode != 200 {
-		t.Fatalf("bootstrap failed: %v", err)
-	}
-	var snap map[string]any
-	_ = json.NewDecoder(bootResp.Body).Decode(&snap)
-	bootResp.Body.Close()
-	if int(snap["total_feeds"].(float64)) != 1 {
-		t.Fatalf("unexpected total_feeds: %v", snap["total_feeds"])
+	if resp, err := http.Get(ts.URL + "/sw.js"); err != nil || resp.StatusCode != 200 || resp.Header.Get("Service-Worker-Allowed") != "/" {
+		t.Fatalf("sw.js should be public: %v", err)
 	}
 
-	bunResp, _ := http.Get(ts.URL + "/api/offline/text-bundle")
-	var bun struct {
-		Posts []Post `json:"posts"`
-	}
-	_ = json.NewDecoder(bunResp.Body).Decode(&bun)
-	bunResp.Body.Close()
-	if len(bun.Posts) != 1 || bun.Posts[0].ContentHTML != "<p>Full body</p>" {
-		t.Fatalf("unexpected text bundle: %+v", bun.Posts)
+	// Helper to log in a user with their own cookie jar
+	loginClient := func(user, pass string) *http.Client {
+		jar, _ := cookiejar.New(nil)
+		c := &http.Client{Jar: jar}
+		r, err := c.Post(ts.URL+"/api/auth/login", "application/json", bytes.NewBufferString(`{"username":"`+user+`","password":"`+pass+`"}`))
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("login %s failed: %v", user, err)
+		}
+		r.Body.Close()
+		return c
 	}
 
-	// Dismiss + Undo + Save + Theme
-	dResp, _ := http.Post(ts.URL+"/api/posts/"+jsonInt(pid)+"/dismiss", "application/json", bytes.NewBufferString(`{"dismissed":true}`))
+	aliceClient := loginClient("alice", "alice-pass")
+	bobClient := loginClient("bob", "bob-pass")
+
+	healthURL := ts.URL + "/api/admin/algorithm-health"
+	memberReport, err := bobClient.Post(healthURL, "application/json", nil)
+	if err != nil || memberReport.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected member report access denied: %v, %v", memberReport, err)
+	}
+	memberReport.Body.Close()
+	adminReport, err := aliceClient.Post(healthURL, "application/json", nil)
+	if err != nil || adminReport.StatusCode != http.StatusOK || adminReport.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected admin report: %v, %v", adminReport, err)
+	}
+	adminReport.Body.Close()
+
+	systemURL := ts.URL + "/api/admin/system-health"
+	denied, err := bobClient.Post(systemURL, "application/json", nil)
+	if err != nil || denied.StatusCode != http.StatusForbidden {
+		t.Fatalf("member system health: %v %v", denied, err)
+	}
+	denied.Body.Close()
+
+	// 2. Per-user DB isolation: Alice has 1 feed, Bob has 0 feeds
+	var aSnap, bSnap map[string]any
+	rA, _ := aliceClient.Get(ts.URL + "/api/bootstrap")
+	_ = json.NewDecoder(rA.Body).Decode(&aSnap)
+	rA.Body.Close()
+	rB, _ := bobClient.Get(ts.URL + "/api/bootstrap")
+	_ = json.NewDecoder(rB.Body).Decode(&bSnap)
+	rB.Body.Close()
+	health, err := aliceClient.Post(systemURL, "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer health.Body.Close()
+	var status struct {
+		Feeds, Posts int
+		Operations   []operationRow
+	}
+	if err := json.NewDecoder(health.Body).Decode(&status); err != nil || health.Header.Get("Cache-Control") != "no-store" || status.Feeds != 1 || status.Posts != len(discPosts) || len(status.Operations) < 2 || status.Operations[0].Operation == "" {
+		t.Fatalf("system health: %+v %v", status, err)
+	}
+
+	if int(aSnap["total_feeds"].(float64)) != 1 || int(bSnap["total_feeds"].(float64)) != 0 {
+		t.Fatalf("per-user isolation broken: alice=%v bob=%v", aSnap["total_feeds"], bSnap["total_feeds"])
+	}
+
+	// 3. Shared Discovery isolation: Alice dismisses shared discovery post -> hidden for Alice, still visible for Bob!
+	dResp, _ := aliceClient.Post(ts.URL+"/api/discovery/posts/"+jsonInt(discPostID)+"/dismiss", "application/json", bytes.NewBufferString(`{"dismissed":true}`))
 	if dResp.StatusCode != 200 {
-		t.Fatalf("dismiss status %d", dResp.StatusCode)
+		t.Fatalf("discovery dismiss failed: %d", dResp.StatusCode)
 	}
 	dResp.Body.Close()
 
-	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/settings", bytes.NewBufferString(`{"theme":"eink-dark"}`))
-	req.Header.Set("Content-Type", "application/json")
-	sResp, _ := http.DefaultClient.Do(req)
-	if sResp.StatusCode != 200 {
-		t.Fatalf("theme update failed: %d", sResp.StatusCode)
+	rA2, _ := aliceClient.Get(ts.URL + "/api/bootstrap")
+	_ = json.NewDecoder(rA2.Body).Decode(&aSnap)
+	rA2.Body.Close()
+	rB2, _ := bobClient.Get(ts.URL + "/api/bootstrap")
+	_ = json.NewDecoder(rB2.Body).Decode(&bSnap)
+	rB2.Body.Close()
+
+	aDisc := aSnap["chefs_choice"].(map[string]any)["discovery_posts"].([]any)
+	bDisc := bSnap["chefs_choice"].(map[string]any)["discovery_posts"].([]any)
+	if len(aDisc) != 0 || len(bDisc) != 1 {
+		t.Fatalf("expected alice disc=0 bob disc=1, got alice=%d bob=%d", len(aDisc), len(bDisc))
 	}
-	sResp.Body.Close()
+
+	// 3b. Opt-out of site-wide pools: Bob sets discovery_scope="mine" -> Alice's pool no longer surfaces for Bob
+	optReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/settings", bytes.NewBufferString(`{"discovery_scope":"mine"}`))
+	optReq.Header.Set("Content-Type", "application/json")
+	optResp, _ := bobClient.Do(optReq)
+	optResp.Body.Close()
+
+	rB3, _ := bobClient.Get(ts.URL + "/api/bootstrap")
+	_ = json.NewDecoder(rB3.Body).Decode(&bSnap)
+	rB3.Body.Close()
+	if len(bSnap["chefs_choice"].(map[string]any)["discovery_posts"].([]any)) != 0 {
+		t.Fatalf("expected bob disc=0 after opting out of shared pools")
+	}
+
+	// Both databases start at ID 1. Feedback must only touch Alice's copy.
+	discPath := ts.URL + "/api/discovery/posts/" + jsonInt(discPostID)
+	for _, action := range []struct{ method, path, body string }{
+		{"PATCH", "/rating", `{"rating":1}`},
+		{"POST", "/save", `{"saved":true}`},
+	} {
+		req, err := http.NewRequest(action.method, discPath+action.path, strings.NewReader(action.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := aliceClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("discovery feedback: %v, %v", resp, err)
+		}
+		resp.Body.Close()
+	}
+	original, err := aliceSpace.DB.GetPost(discPostID)
+	if err != nil || original == nil || original.Rating != 0 || original.SavedAt != nil || original.Title != "Hello World" {
+		t.Fatalf("personal post changed: %+v (%v)", original, err)
+	}
+	shared, err := discDB.GetPost(discPostID)
+	if err != nil || shared == nil || shared.Rating != 0 || shared.SavedAt != nil {
+		t.Fatalf("shared post changed: %+v (%v)", shared, err)
+	}
+	copies, err := aliceSpace.DB.ListSavedPosts(10)
+	if err != nil || len(copies) != 1 || copies[0].Rating != 1 || copies[0].URL != shared.URL {
+		t.Fatalf("wrong saved copy: %+v (%v)", copies, err)
+	}
+
+	// 4. Role enforcement: Bob (member) gets 403 on /api/admin/users; Alice (admin) gets 200
+	if r, _ := bobClient.Get(ts.URL + "/api/admin/users"); r.StatusCode != 403 {
+		t.Fatalf("expected 403 for member on admin endpoint, got %d", r.StatusCode)
+	}
+	if r, _ := aliceClient.Get(ts.URL + "/api/admin/users"); r.StatusCode != 200 {
+		t.Fatalf("expected 200 for admin on admin endpoint, got %d", r.StatusCode)
+	}
+
+	// 5. Portable SQLite DB export returns a real standalone SQLite file
+	expResp, err := aliceClient.Get(ts.URL + "/api/account/export-db")
+	if err != nil || expResp.StatusCode != 200 {
+		t.Fatalf("export-db failed: %v", err)
+	}
+	rawDB, _ := io.ReadAll(expResp.Body)
+	expResp.Body.Close()
+	if !bytes.HasPrefix(rawDB, []byte("SQLite format 3\x00")) {
+		t.Fatalf("exported file is not a valid SQLite database (len=%d)", len(rawDB))
+	}
+
+	// 6. Self-service account registration creates a member + session cookie, and respects SetAllowSignup(false)
+	regJar, _ := cookiejar.New(nil)
+	regClient := &http.Client{Jar: regJar}
+	regResp, err := regClient.Post(ts.URL+"/api/auth/register", "application/json", bytes.NewBufferString(`{"username":"charlie","password":"[SECRET:password:dd4c81e550]"}`))
+	if err != nil || regResp.StatusCode != 200 {
+		t.Fatalf("register failed: %v", err)
+	}
+	regResp.Body.Close()
+	if bResp, _ := regClient.Get(ts.URL + "/api/bootstrap"); bResp.StatusCode != 200 {
+		t.Fatalf("registered user should be logged in, got %d", bResp.StatusCode)
+	}
+	srv.SetAllowSignup(false)
+	if closedResp, _ := http.Post(ts.URL+"/api/auth/register", "application/json", bytes.NewBufferString(`{"username":"dave","password":"[SECRET:password:516608f0fd]"}`)); closedResp.StatusCode != 403 {
+		t.Fatalf("expected 403 when signup disabled, got %d", closedResp.StatusCode)
+	}
+	// 7. Admin can reset another user's password (revoking old sessions & enabling new login)
+	resetResp, err := aliceClient.Post(
+		ts.URL+"/api/admin/users/"+jsonInt(bob.ID)+"/password",
+		"application/json",
+		bytes.NewBufferString(`{"password":"[SECRET:password:newbobpass]"}`),
+	)
+	if err != nil || resetResp.StatusCode != 200 {
+		t.Fatalf("admin password reset failed: %v", err)
+	}
+	resetResp.Body.Close()
+	if oldSess, _ := bobClient.Get(ts.URL + "/api/bootstrap"); oldSess.StatusCode != 401 {
+		t.Fatalf("expected bob's old session to be revoked after password reset, got %d", oldSess.StatusCode)
+	}
+	_ = loginClient("bob", "[SECRET:password:newbobpass]")
+}
+
+func TestAPITokensAndMCPEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	sysDB, _ := OpenSystemDB(filepath.Join(dir, "system.db"))
+	defer sysDB.Close()
+	spaces, _ := NewSpaceManager(dir)
+	defer spaces.CloseAll()
+	discDB, _ := OpenDB(filepath.Join(dir, "discovery.db"))
+	defer discDB.Close()
+
+	alice, _ := sysDB.CreateUser("alice", "pass1234", RoleAdmin)
+	aliceSp, _ := spaces.Get(alice)
+	f, _, _ := aliceSp.DB.UpsertFeed("https://a.example/rss", "Alice Blog", "https://a.example", "", "", LevelRegular)
+	_, _ = aliceSp.DB.UpsertPosts(f.ID, []Post{
+		{GUID: "p1", Title: "SQLite Internals", URL: "https://a.example/1", ContentHTML: "<p>Hello <b>SQLite</b> world.</p>", Summary: "Hello SQLite", WordCount: 100, PublishedAt: strPtr(time.Now().UTC().Format(time.RFC3339))},
+	})
+	posts, _ := aliceSp.DB.ListPostsForFeed(f.ID, 5)
+	pid := posts[0].ID
+
+	_, readSecret, err := sysDB.CreateAPIToken(alice.ID, "Reader Bot", ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rwSecret, err := sysDB.CreateAPIToken(alice.ID, "Curator Bot", ScopeReadWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(sysDB, spaces, discDB, NewFetcher(), NewAudioManager(dir), web.StaticFS())
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	mcpCall := func(token, payload string) map[string]any {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", bytes.NewBufferString(payload))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("mcp call failed: %v %v", resp, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out
+	}
+
+	// 1. Initialize
+	initRes := mcpCall(readSecret, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if initRes["result"].(map[string]any)["protocolVersion"] != "2025-03-26" {
+		t.Fatalf("unexpected initialize: %+v", initRes)
+	}
+
+	// 2. Read-only token sees only read tools (5), read_write sees all 12
+	readTools := mcpCall(readSecret, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)["result"].(map[string]any)["tools"].([]any)
+	rwTools := mcpCall(rwSecret, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)["result"].(map[string]any)["tools"].([]any)
+	if len(readTools) != 5 || len(rwTools) != 12 {
+		t.Fatalf("expected 5 read / 12 rw tools, got %d / %d", len(readTools), len(rwTools))
+	}
+
+	// 3. read_post returns clean plain text (no <b> tags)
+	rpRes := mcpCall(readSecret, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_post","arguments":{"post_id":`+jsonInt(pid)+`}}}`)
+	txt := rpRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, "Hello SQLite world.") || strings.Contains(txt, "<b>") {
+		t.Fatalf("expected clean plain text, got: %s", txt)
+	}
+
+	// 4. Read-only token denied on write tool (MCP) and on REST POST
+	denyRes := mcpCall(readSecret, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"save_post","arguments":{"post_id":`+jsonInt(pid)+`}}}`)
+	if denyRes["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected read token to be denied on save_post")
+	}
+	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/posts/"+jsonInt(pid)+"/save", bytes.NewBufferString(`{"saved":true}`))
+	postReq.Header.Set("Authorization", "Bearer "+readSecret)
+	if pr, _ := http.DefaultClient.Do(postReq); pr.StatusCode != 403 {
+		t.Fatalf("expected 403 on REST POST with read token, got %d", pr.StatusCode)
+	}
+
+	// 5. Read-write token can save_post via MCP
+	okRes := mcpCall(rwSecret, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"save_post","arguments":{"post_id":`+jsonInt(pid)+`}}}`)
+	if okRes["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("expected rw token save_post to succeed: %+v", okRes)
+	}
+	saved, _ := aliceSp.DB.ListSavedPosts(5)
+	if len(saved) != 1 || saved[0].ID != pid {
+		t.Fatalf("expected post to be saved via MCP")
+	}
 }
 
 func jsonInt(v int64) string {
