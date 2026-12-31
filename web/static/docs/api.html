@@ -130,8 +130,8 @@ token (writes additionally need a <code>read_write</code>-scoped token) — and 
   <tr><td>POST</td><td><code>/api/admin/algorithm-health</code></td><td>Frozen weekly ranking-health reports</td></tr>
 </table>
 <p><code>system-health</code> returns <code>{"operations": [...], "feeds": n, "posts": n,
-"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}</code>. See the README's
-"Server health and analytics" section for what these counters contain.</p>
+"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}</code>. See
+<code>AGENTS.md</code> in the repository for what these counters contain.</p>
 
 <h2 id="bootstrap">Bootstrap &amp; offline bundle</h2>
 <table>
@@ -291,7 +291,7 @@ header returns <code>403</code>.</p>
   <tr><td>PATCH</td><td><code>/api/algorithm/learning</code></td><td>Toggle learning/consent options (<em>browser-only</em>)</td></tr>
 </table>
 <ul>
-  <li><strong>outcome</strong> — body: <code>{"ticket": "...", "action": "read"}</code>. Tickets come from the <code>ticket</code> field on chef's-choice posts in bootstrap/view responses. Valid actions: <code>read</code>, <code>save</code>, <code>unsave</code>, <code>dismiss</code>, <code>restore</code>, <code>subscribe</code>, <code>like</code>, <code>dislike</code>, <code>neutral</code>. Always returns <code>{"ok": true}</code>; unknown/expired tickets are ignored rather than erroring. See the README's privacy section for what outcomes record.</li>
+  <li><strong>outcome</strong> — body: <code>{"ticket": "...", "action": "read"}</code>. Tickets come from the <code>ticket</code> field on chef's-choice posts in bootstrap/view responses. Valid actions: <code>read</code>, <code>save</code>, <code>unsave</code>, <code>dismiss</code>, <code>restore</code>, <code>subscribe</code>, <code>like</code>, <code>dislike</code>, <code>neutral</code>. Always returns <code>{"ok": true}</code>; unknown/expired tickets are ignored rather than erroring. See <code>AGENTS.md</code> in the repository ("Reading Garden and privacy") for what outcomes record.</li>
   <li><strong>preview</strong> — returns <code>{"version": "...", "diagnostics": {...}}</code> describing how the current ranking changes when individual score components are removed. <code>Cache-Control: no-store</code>.</li>
   <li><strong>learning</strong> — body (all optional booleans, <code>reset</code> clears learned history): <code>{"reading": ..., "session": ..., "exposure": ..., "semantic": ..., "outcomes": ..., "experiment": ..., "reset": false}</code>. Returns <code>403</code> when an <code>Authorization</code> header is present — use a signed-in browser.</li>
 </ul>

@@ -99,8 +99,8 @@ POST   /api/admin/system-health        7-day operational timings + Discovery
 POST   /api/admin/algorithm-health     Frozen weekly ranking-health reports.
 
 system-health returns {"operations": [...], "feeds": n, "posts": n,
-"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}. See the README's
-"Server health and analytics" section for what these counters contain.
+"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}. See AGENTS.md in the
+repository for what these counters contain.
 
 BOOTSTRAP & OFFLINE BUNDLE
 ----------------------------------------------------------------------
@@ -299,8 +299,8 @@ PATCH /api/algorithm/learning  Toggle learning/consent options
   ticket field on chef's-choice posts in bootstrap/view responses. Valid
   actions: read, save, unsave, dismiss, restore, subscribe, like, dislike,
   neutral. Always returns {"ok": true}; unknown/expired tickets are ignored
-  rather than erroring. See the README's privacy section for what outcomes
-  record.
+  rather than erroring. See AGENTS.md in the repository ("Reading Garden and
+  privacy") for what outcomes record.
 - preview - returns {"version": "...", "diagnostics": {...}} describing how
   the current ranking changes when individual score components are removed.
   Cache-Control: no-store.
