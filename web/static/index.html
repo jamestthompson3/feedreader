@@ -56,6 +56,31 @@
 
   <main id="main-content" class="main-content"></main>
 
+  <footer class="app-footer">
+    <a href="https://teukka.tech" target="_blank" rel="noopener noreferrer">made by teukka</a>
+    <span aria-hidden="true">·</span>
+    <button type="button" id="feature-request-btn" class="footer-link">Request a feature</button>
+  </footer>
+
+  <!-- Feature request dialog (opens the user's own mail app; no server endpoint) -->
+  <div id="feature-request-overlay" class="feature-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="feature-request-title">
+    <div class="feature-card">
+      <h2 id="feature-request-title" style="margin:0 0 6px; font-size:18px;">Request a feature</h2>
+      <p class="muted-text" style="margin:0 0 12px; font-size:13px;">Describe what you'd like to see. Submitting opens your own email app with the message addressed to taylor@teukka.tech — nothing is sent from the server.</p>
+      <form id="feature-request-form">
+        <textarea id="feature-request-text" class="feature-textarea" maxlength="1500" placeholder="Describe the feature…" required></textarea>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+          <span id="feature-request-error" class="hidden" style="color:#a1342a; font-size:12.5px;"></span>
+          <span id="feature-request-count" class="muted-text" style="font-size:12.5px; margin-left:auto;">0/1500</span>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+          <button type="button" id="feature-request-close" class="btn btn-sm">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Open in email app</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Reader Overlay -->
   <div id="reader-overlay" class="reader-overlay hidden" role="dialog" aria-modal="true">
     <div class="reader-shell">
@@ -480,6 +505,10 @@
   "createToken": "Create token",
   "fullApiReferenceAt": "Full endpoint reference at",
   "plainTextVersion": "plain-text version",
+  "featureRequestEmpty": "Please describe the feature first.",
+  "featureRequestTooLong": "Please keep it under {0} characters.",
+  "featureRequestCooldown": "You just opened a feature request — please wait a few minutes before sending another.",
+  "featureRequestOpening": "Opening your email app…",
   "loadingTokens": "Loading tokens…",
   "confirmPreferenceReset": "Reset your preferences? Reading Garden will ignore past reading, ratings, saves and views when it learns your interests. Your library and settings will not change.",
   "learnedPreferencesReset": "Learned preferences reset",

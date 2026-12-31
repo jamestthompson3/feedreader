@@ -2718,6 +2718,52 @@
 
   $("#settings-btn").addEventListener("click", () => navigate("settings"));
 
+  // Feature-request footer dialog: composes a mailto in the user's own mail app.
+  // Guardrails: 1500-char cap, non-empty message, 5-minute cooldown between sends.
+  const FEATURE_REQ_MAX = 1500;
+  const FEATURE_REQ_COOLDOWN_MS = 5 * 60 * 1000;
+  const featureOverlay = $("#feature-request-overlay");
+  const featureText = $("#feature-request-text");
+  const featureCount = $("#feature-request-count");
+  const featureError = $("#feature-request-error");
+  const closeFeatureDialog = () => featureOverlay.classList.add("hidden");
+  $("#feature-request-btn").addEventListener("click", () => {
+    featureError.classList.add("hidden");
+    featureOverlay.classList.remove("hidden");
+    featureText.focus();
+  });
+  $("#feature-request-close").addEventListener("click", closeFeatureDialog);
+  featureText.addEventListener("input", () => {
+    featureCount.textContent = `${featureText.value.length}/${FEATURE_REQ_MAX}`;
+  });
+  $("#feature-request-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const msg = featureText.value.trim();
+    if (!msg) {
+      featureError.textContent = copy.featureRequestEmpty;
+      featureError.classList.remove("hidden");
+      return;
+    }
+    if (msg.length > FEATURE_REQ_MAX) {
+      featureError.textContent = format(copy.featureRequestTooLong, FEATURE_REQ_MAX);
+      featureError.classList.remove("hidden");
+      return;
+    }
+    const last = parseInt(localStorage.getItem("featureRequestAt") || "0", 10);
+    if (Date.now() - last < FEATURE_REQ_COOLDOWN_MS) {
+      closeFeatureDialog();
+      showToast(copy.featureRequestCooldown);
+      return;
+    }
+    localStorage.setItem("featureRequestAt", String(Date.now()));
+    const href = `mailto:taylor@teukka.tech?subject=${encodeURIComponent("Calm Reader Feature Request")}&body=${encodeURIComponent(msg)}`;
+    closeFeatureDialog();
+    featureText.value = "";
+    featureCount.textContent = `0/${FEATURE_REQ_MAX}`;
+    showToast(copy.featureRequestOpening);
+    window.location.href = href;
+  });
+
   $("#reader-close").addEventListener("click", closeReader);
   $("#reader-blog-btn").addEventListener("click", () => {
     if (!state.activePost) return;
