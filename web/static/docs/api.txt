@@ -282,8 +282,9 @@ PATCH /api/settings  Update one or more settings. All body fields optional;
     "theme": "paper"               // paper|sepia|eink|eink-dark|dusk|midnight
   }
 
-Returns the full {"settings": {...}} map. share_rank_stats is deliberately
-browser-only: sending it with an Authorization header returns 403.
+Returns the full {"settings": {...}} map. share_rank_stats and
+share_subscriptions are deliberately browser-only: sending either with an
+Authorization header returns 403.
 
 ALGORITHM (READING GARDEN)
 ----------------------------------------------------------------------

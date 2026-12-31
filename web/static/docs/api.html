@@ -278,9 +278,9 @@ views and marked via <code>matched_rules</code> in feed detail.</p>
   "interest_topics": "go, rss",
   "theme": "paper"              // paper|sepia|eink|eink-dark|dusk|midnight
 }</code></pre>
-<p>Returns the full <code>{"settings": {...}}</code> map. <code>share_rank_stats</code> is
-deliberately <em>browser-only</em>: sending it with an <code>Authorization</code>
-header returns <code>403</code>.</p>
+<p>Returns the full <code>{"settings": {...}}</code> map. <code>share_rank_stats</code> and
+<code>share_subscriptions</code> are deliberately <em>browser-only</em>: sending either with an
+<code>Authorization</code> header returns <code>403</code>.</p>
 
 <h2 id="algorithm">Algorithm (Reading Garden)</h2>
 <table>

@@ -952,6 +952,7 @@
     const activeTheme = s.theme || localStorage.getItem("calm-theme") || "paper";
     const discPerDay = Number(s.discovery_per_day ?? 2);
     const discScope = s.discovery_scope || "shared";
+    const shareSubs = s.share_subscriptions === "true";
     const currentUsername = (snap.user && snap.user.username) || "";
     const isAdmin = Boolean(snap.user && snap.user.role === "admin");
     const interestTopics = s.interest_topics || "";
@@ -1125,6 +1126,17 @@
 
         <div class="algo-control">
           <div class="slider-header">
+            <span class="slider-title">${copy.shareSubscriptionsTitle}</span>
+            <div class="level-segmented" id="set-share-subs">
+              <button class="level-btn ${!shareSubs ? "active" : ""}" data-share-subs="false">${copy.shareSubscriptionsOff}</button>
+              <button class="level-btn ${shareSubs ? "active" : ""}" data-share-subs="true">${copy.shareSubscriptionsOn}</button>
+            </div>
+          </div>
+          <div class="muted-text">${copy.shareSubscriptionsDesc}</div>
+        </div>
+
+        <div class="algo-control">
+          <div class="slider-header">
             <span class="slider-title">${copy.interestTopicsScourStyle}</span>
           </div>
           <form id="interest-topics-form" class="add-url-form" style="margin-top:6px;">
@@ -1152,12 +1164,14 @@
           ${poolFeeds.length ? `
             <div class="rule-pills" style="margin-top:10px;">
               ${poolFeeds.map((pf) => {
-                const mine = pf.added_by && pf.added_by.toLowerCase() === currentUsername.toLowerCase();
-                const who = mine ? copy.you : (pf.added_by ? format(copy.by, pf.added_by) : copy.shared);
-                const canDelete = isAdmin || mine || !pf.added_by;
+                const synced = pf.folder === "__subscriptions__";
+                const mine = !synced && pf.added_by && pf.added_by.toLowerCase() === currentUsername.toLowerCase();
+                const who = synced ? copy.shared : (mine ? copy.you : (pf.added_by ? format(copy.by, pf.added_by) : copy.shared));
+                const canDelete = !synced && (isAdmin || mine || !pf.added_by);
+                const titleAttr = synced ? copy.sharedPoolFromSubscriptions : format(copy.sharedPoolContributedBy, esc(pf.added_by));
                 return canDelete
                   ? `<button class="rule-pill" data-remove-pool="${pf.id}" title="${copy.clickToRemoveThisDiscovery}"><span>${esc(pf.title)} (${esc(who)})</span> <strong>${copy.removeIcon}</strong></button>`
-                  : `<span class="tag-pill" title="${format(copy.sharedPoolContributedBy, esc(pf.added_by))}">${esc(pf.title)} (${esc(who)})</span>`;
+                  : `<span class="tag-pill" title="${titleAttr}">${esc(pf.title)} (${esc(who)})</span>`;
               }).join("")}
             </div>
           ` : ""}
@@ -1344,6 +1358,15 @@
         const nextScope = btn.dataset.discScope;
         await saveAlgo({ discovery_scope: nextScope });
         showToast(nextScope === "mine" ? copy.usingOnlyPoolsYouAdded : copy.usingSiteWideSharedPools);
+        renderSettings();
+      });
+    });
+
+    mainEl.querySelectorAll("[data-share-subs]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const enabled = btn.dataset.shareSubs === "true";
+        await saveAlgo({ share_subscriptions: enabled });
+        showToast(enabled ? copy.shareSubscriptionsEnabled : copy.shareSubscriptionsDisabled);
         renderSettings();
       });
     });

@@ -11,23 +11,25 @@ import (
 )
 
 var DefaultSettings = map[string]string{
-	"share_rank_stats":  "false",
-	"learn_reading":     "true",
-	"learn_session":     "true",
-	"learn_exposure":    "false",
-	"local_semantics":   "false",
-	"share_outcomes":    "false",
-	"experiment":        "off",
-	"engagement_slider": "0.55",
-	"posts_per_blog":    "3",
-	"feed_order":        string(OrderChronological),
-	"recency_weight":    "0.45",
-	"serendipity":       "0.35",
-	"max_per_blog":      "2",
-	"discovery_per_day": "2",
-	"discovery_scope":   string(DiscoveryScopeShared),
-	"interest_topics":   "",
-	"theme":             string(ThemePaper),
+	"share_rank_stats":    "false",
+	"learn_reading":       "true",
+	"learn_session":       "true",
+	"learn_exposure":      "false",
+	"local_semantics":     "false",
+	"share_outcomes":      "false",
+	"experiment":          "off",
+	"engagement_slider":   "0.55",
+	"posts_per_blog":      "3",
+	"feed_order":          string(OrderChronological),
+	"recency_weight":      "0.45",
+	"serendipity":         "0.35",
+	"max_per_blog":        "2",
+	"discovery_per_day":   "2",
+	"discovery_scope":     string(DiscoveryScopeShared),
+	"share_subscriptions": "false",
+	"interest_topics":     "",
+
+	"theme": string(ThemePaper),
 }
 
 type Feed struct {
@@ -496,6 +498,16 @@ func (d *DB) UpdateFeedFetchStatus(feedID int64, lastFetched, fetchErr string) e
 func (d *DB) SetFeedAddedBy(feedID int64, username string) error {
 	_, err := d.sql.Exec("UPDATE feeds SET added_by = ? WHERE id = ?", strings.TrimSpace(username), feedID)
 	return err
+}
+
+// syncedPoolFolder marks shared pool feeds that the subscription sync manages.
+// It stores no identity: every synced feed carries the same value, and only the
+// reconciliation adds or removes them.
+const syncedPoolFolder = "__subscriptions__"
+
+// IsSyncedPool reports whether a shared pool feed was added by the subscription sync.
+func (f Feed) IsSyncedPool() bool {
+	return f.Level == LevelPool && f.Folder == syncedPoolFolder
 }
 
 func (d *DB) UpdateFeedLevel(feedID int64, level FeedLevel) (*Feed, error) {

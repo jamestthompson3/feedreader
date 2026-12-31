@@ -59,6 +59,7 @@ func NewServer(
 		allowSignup:      true,
 	}
 	sysDB.startRetention(s)
+	s.startPoolSync()
 	return s
 }
 
@@ -1054,7 +1055,7 @@ func (s *Server) handleDeleteDiscoveryPool(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 404, "Discovery pool not found")
 		return
 	}
-	if sp.User.Role != RoleAdmin && pf.AddedBy != "" && !strings.EqualFold(pf.AddedBy, sp.User.Username) {
+	if pf.IsSyncedPool() || (sp.User.Role != RoleAdmin && pf.AddedBy != "" && !strings.EqualFold(pf.AddedBy, sp.User.Username)) {
 		writeErr(w, http.StatusForbidden, "Only the pool's contributor or an admin can remove this shared pool")
 		return
 	}
@@ -1653,8 +1654,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request, sp *UserS
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	s.fetcher.RefreshFeeds(context.Background(), sp.DB, sp.Refresh, body.FeedIDs, sp.InvalidateBootstrap)
 	if len(body.FeedIDs) == 0 {
-		// Also refresh shared discovery.db pools in the background
-		s.fetcher.RefreshFeeds(context.Background(), s.discoveryDB, s.discoveryRefresh, nil, s.spaces.InvalidateAllBootstraps)
+		s.refreshSharedPool()
 	}
 	writeJSON(w, 200, map[string]any{"refresh": sp.Refresh.Snapshot()})
 }
@@ -1665,17 +1665,18 @@ func (s *Server) handleRefreshStatus(w http.ResponseWriter, r *http.Request, sp 
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, sp *UserSpace) {
 	var body struct {
-		ShareRankStats   *bool    `json:"share_rank_stats"`
-		EngagementSlider *float64 `json:"engagement_slider"`
-		PostsPerBlog     *int     `json:"posts_per_blog"`
-		FeedOrder        *string  `json:"feed_order"`
-		RecencyWeight    *float64 `json:"recency_weight"`
-		Serendipity      *float64 `json:"serendipity"`
-		MaxPerBlog       *int     `json:"max_per_blog"`
-		DiscoveryPerDay  *int     `json:"discovery_per_day"`
-		DiscoveryScope   *string  `json:"discovery_scope"`
-		InterestTopics   *string  `json:"interest_topics"`
-		Theme            *string  `json:"theme"`
+		ShareRankStats     *bool    `json:"share_rank_stats"`
+		EngagementSlider   *float64 `json:"engagement_slider"`
+		PostsPerBlog       *int     `json:"posts_per_blog"`
+		FeedOrder          *string  `json:"feed_order"`
+		RecencyWeight      *float64 `json:"recency_weight"`
+		Serendipity        *float64 `json:"serendipity"`
+		MaxPerBlog         *int     `json:"max_per_blog"`
+		DiscoveryPerDay    *int     `json:"discovery_per_day"`
+		DiscoveryScope     *string  `json:"discovery_scope"`
+		ShareSubscriptions *bool    `json:"share_subscriptions"`
+		InterestTopics     *string  `json:"interest_topics"`
+		Theme              *string  `json:"theme"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid JSON")
@@ -1728,6 +1729,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, sp
 			return
 		}
 		_ = sp.DB.UpdateSetting("discovery_scope", *body.DiscoveryScope)
+	}
+	if body.ShareSubscriptions != nil {
+		if r.Header.Get("Authorization") != "" {
+			writeErr(w, 403, "Change subscription sharing in a signed-in browser")
+			return
+		}
+		// Affects which feeds enter the shared pool, so refresh it.
+		_ = sp.DB.UpdateSetting("share_subscriptions", strconv.FormatBool(*body.ShareSubscriptions))
+		s.refreshSharedPool()
 	}
 	if body.InterestTopics != nil {
 		_ = sp.DB.UpdateSetting("interest_topics", strings.TrimSpace(*body.InterestTopics))

@@ -45,8 +45,9 @@ Keep user-facing text out of JavaScript. Put static views in HTML templates and 
   Routes are registered in `internal/reader/server.go` (`Handler`).
 - When endpoints change, update **both** files.
 - A few privacy-sensitive endpoints deliberately reject `Authorization`
-  headers (browser session only): the `share_rank_stats` setting change and
-  `PATCH /api/algorithm/learning`. Keep them browser-only.
+  headers (browser session only): the `share_rank_stats` and
+  `share_subscriptions` setting changes and `PATCH /api/algorithm/learning`.
+  Keep them browser-only.
 
 ## Reading Garden and privacy
 
