@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calm Reader — HTTP API Reference</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; max-width: 60em; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+  h1, h2, h3 { line-height: 1.25; }
+  h2 { margin-top: 2.5rem; border-bottom: 1px solid #ccc; padding-bottom: .2rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #bbb; padding: .3rem .5rem; text-align: left; vertical-align: top; }
+  th { background: #f0f0f0; }
+  code { font: .9em ui-monospace, monospace; background: #f4f4f4; padding: 0 .2em; }
+  pre { background: #f4f4f4; padding: .7rem; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  nav ul { columns: 2; }
+  nav a, th a { text-decoration: none; }
+  a { color: #046; }
+  .note { color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Calm Reader — HTTP API Reference</h1>
+
+<p>The web app is just a client of a plain JSON-over-HTTP API. Everything it does
+goes through the endpoints below, so you can build scripts, integrations and
+agents on the same surface. A <a href="/docs/api.txt">plain-text version</a> is
+available for agents. There is also an MCP endpoint (<code>POST /mcp</code>)
+for LLM/tool integrations.</p>
+
+<nav>
+<ul>
+  <li><a href="#conventions">Conventions</a></li>
+  <li><a href="#authentication">Authentication</a></li>
+  <li><a href="#auth">Auth</a></li>
+  <li><a href="#account">Account &amp; tokens</a></li>
+  <li><a href="#admin">Admin</a></li>
+  <li><a href="#bootstrap">Bootstrap &amp; offline bundle</a></li>
+  <li><a href="#views">Views</a></li>
+  <li><a href="#feeds">Feeds &amp; rules</a></li>
+  <li><a href="#discovery">Discovery (shared pool)</a></li>
+  <li><a href="#posts">Posts</a></li>
+  <li><a href="#search">Search, OPML, refresh</a></li>
+  <li><a href="#settings">Settings</a></li>
+  <li><a href="#algorithm">Algorithm (Reading Garden)</a></li>
+  <li><a href="#miniflux">Miniflux sync</a></li>
+  <li><a href="#mcp">MCP</a></li>
+  <li><a href="#shapes">Common data shapes</a></li>
+</ul>
+</nav>
+
+<h2 id="conventions">Conventions</h2>
+<ul>
+  <li><strong>Base URL</strong>: <code>http://&lt;host&gt;:&lt;port&gt;</code> (default <code>http://127.0.0.1:8000</code>; see the <code>--host</code>/<code>--port</code> flags in the README). All API routes live under <code>/api</code>, except the MCP endpoint at <code>/mcp</code>.</li>
+  <li><strong>Content type</strong>: JSON in and out, except binary icon/audio, OPML export, and the SQLite export.</li>
+  <li><strong>Compression</strong>: responses are gzip when the request sends <code>Accept-Encoding: gzip</code>. Binary endpoints (icons, audio, exports) are never gzipped.</li>
+  <li><strong>Errors</strong>: any non-2xx JSON response is <code>{"detail": "human-readable message"}</code>.</li>
+  <li><strong>IDs</strong>: numeric SQLite IDs from the URL path (e.g. <code>/api/feeds/42</code>). Invalid or missing IDs return <code>400</code>; missing resources return <code>404</code>.</li>
+  <li><strong>Timestamps</strong>: RFC 3339 UTC strings; nullable times are JSON <code>null</code>.</li>
+  <li><strong>Caching</strong>: the bootstrap snapshot is cached server-side for up to 15 minutes; every mutating endpoint invalidates it, so a follow-up <code>GET /api/bootstrap</code> reflects your writes.</li>
+</ul>
+
+<h2 id="authentication">Authentication</h2>
+<p>Two mechanisms:</p>
+<ol>
+  <li><strong>Session cookie</strong> (<code>calm_session</code>, HttpOnly, 30-day expiry) — set by <code>POST /api/auth/login</code> or <code>POST /api/auth/register</code>. Browsers use this.</li>
+  <li><strong>API token</strong> — send <code>Authorization: Bearer cr_...</code> on any <code>/api</code> request or on <code>POST /mcp</code>. Tokens are created under <strong>Settings → API tokens</strong> in the web app, or via the <a href="#account">token endpoints</a>.</li>
+</ol>
+<p>Token scopes:</p>
+<table>
+  <tr><th>Scope</th><th>Value</th><th>Behavior</th></tr>
+  <tr><td>Read-only</td><td><code>read</code></td><td><code>GET</code>/<code>HEAD</code> allowed; any other method returns <code>403</code></td></tr>
+  <tr><td>Read/write</td><td><code>read_write</code></td><td>All methods allowed</td></tr>
+</table>
+<p>Admin endpoints additionally require a user with the <code>admin</code> role, otherwise
+<code>403 Admin access required</code>. A few privacy-sensitive controls (diagnostic
+sharing, learning toggles) deliberately reject Bearer tokens and must be changed
+from a signed-in browser; those endpoints are marked <em>browser-only</em> below.</p>
+
+<h2 id="auth">Auth</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/auth/me</code></td><td>Current session/user; public, works when logged out</td></tr>
+  <tr><td>POST</td><td><code>/api/auth/login</code></td><td>Sign in, sets session cookie</td></tr>
+  <tr><td>POST</td><td><code>/api/auth/register</code></td><td>Create an account, sets session cookie</td></tr>
+  <tr><td>POST</td><td><code>/api/auth/logout</code></td><td>Delete the current session, clears cookie</td></tr>
+</table>
+<p>Request bodies (login and register): <code>{"username": "...", "password": "..."}</code>.
+Usernames match <code>^[a-z0-9][a-z0-9_-]{1,31}$</code>.</p>
+<pre><code>curl -c cookies.txt -X POST http://127.0.0.1:8000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username": "alice", "password": "..."}'</code></pre>
+<p>Responses:</p>
+<pre><code>{"authenticated": true, "user": {"id": 1, "username": "alice", "role": "member", "created_at": "..."}}</code></pre>
+<ul>
+  <li><code>GET /api/auth/me</code> returns <code>{"authenticated": false, "allow_signup": true}</code> when not signed in. <code>allow_signup</code> is <code>false</code> when the server has registration disabled (then <code>POST /api/auth/register</code> returns <code>403</code>).</li>
+  <li><code>register</code> returns <code>200</code> without an <code>allow_signup</code> field. Bad credentials on login return <code>401</code>.</li>
+</ul>
+
+<h2 id="account">Account &amp; tokens</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/account/export-db</code></td><td>Download your per-user SQLite database (portable)</td></tr>
+  <tr><td>GET</td><td><code>/api/account/tokens</code></td><td>List your API tokens</td></tr>
+  <tr><td>POST</td><td><code>/api/account/tokens</code></td><td>Create an API token (secret shown once)</td></tr>
+  <tr><td>DELETE</td><td><code>/api/account/tokens/{id}</code></td><td>Revoke a token</td></tr>
+</table>
+<p><strong>Create token</strong> — body: <code>{"name": "my-script", "scope": "read"}</code>
+(scope defaults to <code>read</code>; use <code>read_write</code> for writes):</p>
+<pre><code>{"token": {"id": 3, "user_id": 1, "name": "my-script", "scope": "read", "last_used_at": null, "created_at": "..."},
+ "secret": "cr_0123456789abcdef0123456789abcdef0123456789abcdef"}</code></pre>
+<p>The secret is <code>cr_</code> followed by 48 hex characters. Store it immediately —
+only a hash is kept on the server and it cannot be recovered.
+<code>export-db</code> responds with <code>application/x-sqlite3</code> and a
+<code>Content-Disposition: attachment</code> header.</p>
+
+<h2 id="admin">Admin</h2>
+<p>All admin routes require the <code>admin</code> role — via session cookie or Bearer
+token (writes additionally need a <code>read_write</code>-scoped token) — and return
+<code>403</code> otherwise.</p>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/admin/users</code></td><td>List all users</td></tr>
+  <tr><td>POST</td><td><code>/api/admin/users</code></td><td>Create a user — <code>{"username", "password", "role": "member"|"admin"}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/admin/users/{id}/password</code></td><td>Reset a user's password — <code>{"password": "..."}</code></td></tr>
+  <tr><td>DELETE</td><td><code>/api/admin/users/{id}</code></td><td>Delete a user and their database (not yourself)</td></tr>
+  <tr><td>POST</td><td><code>/api/admin/system-health</code></td><td>7-day operational timings + Discovery pool health</td></tr>
+  <tr><td>POST</td><td><code>/api/admin/algorithm-health</code></td><td>Frozen weekly ranking-health reports</td></tr>
+</table>
+<p><code>system-health</code> returns <code>{"operations": [...], "feeds": n, "posts": n,
+"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}</code>. See the README's
+"Server health and analytics" section for what these counters contain.</p>
+
+<h2 id="bootstrap">Bootstrap &amp; offline bundle</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/bootstrap</code></td><td>Full app snapshot (cached ~15 min server-side)</td></tr>
+  <tr><td>GET</td><td><code>/api/offline/text-bundle</code></td><td>Plain-text post bodies for offline caching</td></tr>
+</table>
+<p><code>GET /api/bootstrap</code> is the web app's main payload. Shape:</p>
+<pre><code>{
+  "user": {...},
+  "chronological": {"pinned": [...Post], "regular": [...Post], "quiet": [...Post]},
+  "continue_reading": [...Post],
+  "chefs_choice": {
+    "version": "...",
+    "posts": [...Post],
+    "discovery_posts": [...Post],
+    "prolific_groups": [...ProlificGroup],
+    "engagement_slider": 0.55
+  },
+  "saved": [...Post],
+  "shelf": [...ShelfBucket],
+  "feeds": [...Feed],
+  "pool_feeds": [...Feed],
+  "learned_topics": [...],
+  "miniflux": {...MinifluxConfig},
+  "ytdlp": {...},
+  "settings": {...},
+  "refresh": {...RefreshSnapshot},
+  "total_feeds": 12,
+  "visible_post_ids": [1, 2, 3]
+}</code></pre>
+<p>Individual views (below) are cheaper if you only need one section.</p>
+<p><code>GET /api/offline/text-bundle?ids=1,2,3</code> returns
+<code>{"posts": [...Post], "count": n}</code> — post bodies for the given IDs.
+Without <code>ids</code> it uses the last bootstrap's visible post IDs.</p>
+
+<h2 id="views">Views</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/views/menu</code></td><td>Chronological menu grouped per blog</td></tr>
+  <tr><td>GET</td><td><code>/api/views/saved</code></td><td>Saved posts (up to 500)</td></tr>
+  <tr><td>GET</td><td><code>/api/views/shelf</code></td><td>Feeds bucketed by folder/level</td></tr>
+  <tr><td>GET</td><td><code>/api/views/chefs-choice</code></td><td>Ranked picks, discovery posts, prolific groups</td></tr>
+  <tr><td>GET</td><td><code>/api/algorithm</code></td><td>Your settings, learned topics, pool feeds, ytdlp</td></tr>
+</table>
+<ul>
+  <li><code>menu</code> returns <code>{"pinned": [...MenuBlog], "regular": [...], "quiet": [...], "continue_reading": [...Post], "settings": {...}, "refresh": {...}, "total_feeds": n}</code> where <code>MenuBlog</code> embeds a <code>Feed</code> plus <code>effective_last_published_at</code>, <code>posts</code>, and <code>filtered_count</code>.</li>
+  <li><code>chefs-choice</code> returns <code>{"posts", "discovery_posts", "prolific_groups", "learned_topics", "engagement_slider", "settings", "refresh", "total_feeds"}</code>.</li>
+</ul>
+
+<h2 id="feeds">Feeds &amp; rules</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/feeds</code></td><td>List your feeds with rule counts</td></tr>
+  <tr><td>POST</td><td><code>/api/feeds</code></td><td>Subscribe (or contribute a shared pool feed)</td></tr>
+  <tr><td>GET</td><td><code>/api/feeds/{id}</code></td><td>Feed detail + posts + rules + rule suggestions</td></tr>
+  <tr><td>GET</td><td><code>/api/feeds/{id}/icon</code></td><td>Feed icon (binary, <code>404</code> if none)</td></tr>
+  <tr><td>PATCH</td><td><code>/api/feeds/{id}</code></td><td>Update level and/or tags</td></tr>
+  <tr><td>DELETE</td><td><code>/api/feeds/{id}</code></td><td>Unsubscribe (deletes the feed's posts)</td></tr>
+  <tr><td>POST</td><td><code>/api/feeds/{id}/rules</code></td><td>Add a filter rule</td></tr>
+  <tr><td>DELETE</td><td><code>/api/rules/{id}</code></td><td>Delete a filter rule</td></tr>
+  <tr><td>POST</td><td><code>/api/feeds/{id}/suggestions/dismiss</code></td><td>Dismiss a rule suggestion — <code>{"signature": "..."}</code></td></tr>
+</table>
+<p><strong>Add feed</strong> — body: <code>{"url": "https://example.com", "level": "regular"}</code>.
+The server discovers the actual feed URL from a site URL. Levels: <code>pinned</code>,
+<code>regular</code>, <code>quiet</code>, <code>bookmark</code>, <code>pool</code>.
+Level <code>pool</code> adds the feed to the <strong>shared Discovery pool</strong>
+(all users' discovery), records you as the contributor, and takes effect for
+everyone. Response:</p>
+<pre><code>{"feed": {...Feed}, "created": true, "fetch": {"status": "ok", "new_posts": 5}}</code></pre>
+<p><code>fetch.status</code> is <code>"error"</code> with an <code>error</code> message if the initial fetch failed.</p>
+<p><strong>Update feed</strong> — body: <code>{"level": "quiet", "tags": ["tech", "go"]}</code>;
+both fields optional, <code>tags</code> replaces the set.</p>
+<p><strong>Filter rules</strong> — body: <code>{"field": "title", "operator": "contains", "value": "newsletter"}</code>.
+Fields: <code>title</code>, <code>word_count</code>, <code>tag</code>, <code>author</code>.
+Operators: <code>contains</code>, <code>not_contains</code>, <code>lt</code>, <code>gt</code>.
+<code>word_count</code> values must be integers. Matching posts are filtered out of
+views and marked via <code>matched_rules</code> in feed detail.</p>
+
+<h2 id="discovery">Discovery (shared pool)</h2>
+<p>Shared pool content lives in a server-wide database; your feedback on it is per-user.</p>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>POST</td><td><code>/api/discovery/substack-recs</code></td><td>Import Substack writer recommendation pools</td></tr>
+  <tr><td>DELETE</td><td><code>/api/discovery/pools/{id}</code></td><td>Remove a pool (contributor or admin only)</td></tr>
+  <tr><td>GET</td><td><code>/api/discovery/feeds/{id}/icon</code></td><td>Pool feed icon (binary)</td></tr>
+  <tr><td>GET</td><td><code>/api/discovery/posts/{id}</code></td><td>Get a discovery post (marks it "opened")</td></tr>
+  <tr><td>POST</td><td><code>/api/discovery/posts/{id}/dismiss</code></td><td>Dismiss / un-dismiss — <code>{"dismissed": true|false}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/discovery/posts/{id}/save</code></td><td>Save / unsave — <code>{"saved": true|false}</code></td></tr>
+  <tr><td>PATCH</td><td><code>/api/discovery/posts/{id}/rating</code></td><td>Rate — <code>{"rating": -1|0|1}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/discovery/posts/{id}/fetch-full</code></td><td>Fetch the full article text from the source site</td></tr>
+</table>
+<ul>
+  <li><code>substack-recs</code> scans your subscriptions for Substack publications with public recommendations and adds "Recs by &lt;blog&gt;" pools. Response: <code>{"checked": n, "added": n, "pools": ["Recs by ..."]}</code>.</li>
+  <li>Saving/rating a discovery post copies it into your personal library; the returned <code>post</code> is your personal copy with a new personal <code>id</code>.</li>
+  <li><code>fetch-full</code> responses include <code>"fetched": true|false</code> — <code>false</code> means the existing content already had at least as many words.</li>
+</ul>
+
+<h2 id="posts">Posts</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/posts/{id}</code></td><td>Open a post (marks in-progress, pushes read to Miniflux)</td></tr>
+  <tr><td>PATCH</td><td><code>/api/posts/{id}/reading</code></td><td>Report progress — <code>{"read_progress": 0.4, "add_seconds": 12}</code></td></tr>
+  <tr><td>PATCH</td><td><code>/api/posts/{id}/rating</code></td><td>Rate — <code>{"rating": -1|0|1}</code> (use 0 to clear)</td></tr>
+  <tr><td>POST</td><td><code>/api/posts/{id}/dismiss</code></td><td>Dismiss / restore — <code>{"dismissed": true|false}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/posts/{id}/save</code></td><td>Save / unsave — <code>{"saved": true|false}</code></td></tr>
+  <tr><td>PATCH</td><td><code>/api/posts/{id}/tags</code></td><td>Replace tags — <code>{"tags": ["go", "rss"]}</code></td></tr>
+  <tr><td>POST</td><td><code>/api/posts/{id}/fetch-full</code></td><td>Fetch full article text from the original URL</td></tr>
+  <tr><td>GET</td><td><code>/api/posts/{id}/audio</code></td><td>Stream podcast/audio (see notes)</td></tr>
+</table>
+<ul>
+  <li><code>GET /api/posts/{id}</code> opens the post for reading (first call transitions it to in-progress) and returns <code>{"post": {...Post}, "suggestions": [...RuleSuggestion]}</code>.</li>
+  <li>Booleans in request bodies default to <code>true</code> when the field is absent (e.g. <code>POST /api/posts/{id}/save</code> with an empty body saves).</li>
+  <li><code>fetch-full</code> proxies the original article through the server's readability extraction; <code>502</code> if the source is unreachable.</li>
+  <li><strong>Audio</strong>: for normal podcast enclosures the server responds <code>302 Found</code> to the upstream audio URL; add <code>?download=1</code> to force the server to proxy the bytes instead. YouTube audio-only posts are always proxied (via the managed <code>yt-dlp</code>). Supports HTTP <code>Range</code> headers for seek/offline downloads. <code>404</code> if the post has no audio.</li>
+</ul>
+
+<h2 id="search">Search, OPML, refresh</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/search?q=...</code></td><td>Full-text search over your feeds and posts (max 20 each)</td></tr>
+  <tr><td>POST</td><td><code>/api/opml/import</code></td><td>Import OPML 2.0 / Substack CSV (multipart, ≤10 MB)</td></tr>
+  <tr><td>GET</td><td><code>/api/opml/export</code></td><td>Export subscriptions as OPML 2.0 XML</td></tr>
+  <tr><td>POST</td><td><code>/api/refresh</code></td><td>Start a background refresh — <code>{"feed_ids": [...]}</code> optional</td></tr>
+  <tr><td>GET</td><td><code>/api/refresh/status</code></td><td>Current refresh snapshot</td></tr>
+</table>
+<ul>
+  <li>OPML import: <code>multipart/form-data</code> with a <code>file</code> field. Add <code>?fetch=false</code> to skip immediately fetching the imported feeds. Response: <code>{"imported": n, "existing": n, "total": n, "refresh": {...RefreshSnapshot}}</code>.</li>
+  <li>OPML export returns <code>application/xml</code> with a download disposition.</li>
+  <li>Refresh runs in the background; poll <code>GET /api/refresh/status</code> until <code>running</code> is <code>false</code>. A refresh with no <code>feed_ids</code> refreshes all your feeds plus the shared discovery pools. <code>RefreshSnapshot</code>: <code>{"state": "...", "running": false, "total": 10, "completed": 10, "errors": 0, "last_finished_at": "..."}</code>.</li>
+</ul>
+
+<h2 id="settings">Settings</h2>
+<p><code>PATCH /api/settings</code> — all body fields optional; only sent fields change:</p>
+<pre><code>{
+  "engagement_slider": 0.55,     // 0..1, clamped
+  "posts_per_blog": 3,          // 1..10
+  "feed_order": "chronological", // "chronological" | "chefs-choice"
+  "recency_weight": 0.45,        // 0..1
+  "serendipity": 0.35,          // 0..0.6
+  "max_per_blog": 2,            // 1..5
+  "discovery_per_day": 2,       // 0..5
+  "discovery_scope": "shared",  // "shared" | "mine"
+  "interest_topics": "go, rss",
+  "theme": "paper"              // paper|sepia|eink|eink-dark|dusk|midnight
+}</code></pre>
+<p>Returns the full <code>{"settings": {...}}</code> map. <code>share_rank_stats</code> is
+deliberately <em>browser-only</em>: sending it with an <code>Authorization</code>
+header returns <code>403</code>.</p>
+
+<h2 id="algorithm">Algorithm (Reading Garden)</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>POST</td><td><code>/api/algorithm/outcome</code></td><td>Report an interaction with a picked card (ticket system)</td></tr>
+  <tr><td>POST</td><td><code>/api/algorithm/preview</code></td><td>Private ranking diagnostics (what-if component removal)</td></tr>
+  <tr><td>POST</td><td><code>/api/algorithm/sample</code></td><td>Trigger this week's consented ranking sample</td></tr>
+  <tr><td>PATCH</td><td><code>/api/algorithm/learning</code></td><td>Toggle learning/consent options (<em>browser-only</em>)</td></tr>
+</table>
+<ul>
+  <li><strong>outcome</strong> — body: <code>{"ticket": "...", "action": "read"}</code>. Tickets come from the <code>ticket</code> field on chef's-choice posts in bootstrap/view responses. Valid actions: <code>read</code>, <code>save</code>, <code>unsave</code>, <code>dismiss</code>, <code>restore</code>, <code>subscribe</code>, <code>like</code>, <code>dislike</code>, <code>neutral</code>. Always returns <code>{"ok": true}</code>; unknown/expired tickets are ignored rather than erroring. See the README's privacy section for what outcomes record.</li>
+  <li><strong>preview</strong> — returns <code>{"version": "...", "diagnostics": {...}}</code> describing how the current ranking changes when individual score components are removed. <code>Cache-Control: no-store</code>.</li>
+  <li><strong>learning</strong> — body (all optional booleans, <code>reset</code> clears learned history): <code>{"reading": ..., "session": ..., "exposure": ..., "semantic": ..., "outcomes": ..., "experiment": ..., "reset": false}</code>. Returns <code>403</code> when an <code>Authorization</code> header is present — use a signed-in browser.</li>
+</ul>
+
+<h2 id="miniflux">Miniflux sync</h2>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+  <tr><td>GET</td><td><code>/api/miniflux/config</code></td><td>Current Miniflux connection config (no secret)</td></tr>
+  <tr><td>POST</td><td><code>/api/miniflux/sync</code></td><td>Run a sync against a Miniflux server</td></tr>
+  <tr><td>DELETE</td><td><code>/api/miniflux/config</code></td><td>Clear the stored config</td></tr>
+</table>
+<p><strong>Sync</strong> — body:</p>
+<pre><code>{
+  "url": "https://miniflux.example.com",
+  "api_key": "...",
+  "save_config": true,
+  "push_read_state": true,
+  "import_missing_feeds": true,
+  "max_entries": 2000
+}</code></pre>
+<p>If <code>url</code>/<code>api_key</code> are omitted, previously saved values are used
+(both required one way or another, else <code>400</code>). Returns
+<code>{"result": {...MinifluxSyncResult}, "config": {...MinifluxConfig}}</code>.
+Config storage shows <code>configured</code>, <code>url</code> and
+<code>push_read_state</code> — the API key is never returned. Read/unread/starred
+state also flows <em>back</em> to Miniflux automatically as you read/save/dismiss
+posts (those pushes require <code>push_read_state</code>).</p>
+
+<h2 id="mcp">MCP (Model Context Protocol)</h2>
+<p><code>POST /mcp</code> exposes your reader to MCP clients (agents, LLM tools) using
+the JSON-RPC 2.0 <strong>Streamable HTTP</strong> transport. Authenticate with a Bearer token:</p>
+<pre><code>curl -X POST http://127.0.0.1:8000/mcp \
+  -H 'Authorization: Bearer cr_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
+<p>Supported methods:</p>
+<table>
+  <tr><th>Method</th><th>Description</th></tr>
+  <tr><td><code>initialize</code></td><td>Handshake — protocol <code>2025-03-26</code>, server <code>calm-reader</code></td></tr>
+  <tr><td><code>ping</code></td><td>Liveness check</td></tr>
+  <tr><td><code>tools/list</code></td><td>Tool definitions (write tools hidden for <code>read</code> tokens)</td></tr>
+  <tr><td><code>tools/call</code></td><td>Invoke a tool — <code>{"name": "...", "arguments": {...}}</code></td></tr>
+</table>
+<p>Notifications (methods starting with <code>notifications/</code>) return
+<code>202 Accepted</code> with an empty body. Errors use JSON-RPC error codes
+(<code>-32700</code> parse error, <code>-32602</code> invalid params). Tool results are JSON text.</p>
+<p>Tools: <code>get_feed</code>, <code>search_posts</code>, <code>read_post</code>,
+<code>list_feeds</code>, <code>get_algorithm_profile</code>, <code>save_post</code>,
+<code>dismiss_post</code>, <code>tag_post</code>, <code>tag_feed</code>,
+<code>add_filter_rule</code>, <code>subscribe</code>, <code>update_interest_topics</code>.
+The last seven are write operations and require a <code>read_write</code> token.
+Tool names/arguments are self-describing via <code>tools/list</code> — prefer that
+over hardcoding schemas.</p>
+
+<h2 id="shapes">Common data shapes</h2>
+<p class="note">Field lists; optional fields may be absent or null.</p>
+<ul>
+  <li><strong>Feed</strong>: <code>id</code>, <code>title</code>, <code>feed_url</code>, <code>site_url</code>, <code>description</code>, <code>folder</code>, <code>level</code>, <code>etag</code>, <code>last_modified</code>, <code>last_fetched_at</code>, <code>last_published_at</code>, <code>fetch_error</code>, <code>icon_mime</code>, <code>tags</code>, <code>added_by</code> (pools), <code>created_at</code>, <code>rule_count</code>.</li>
+  <li><strong>Post</strong>: <code>id</code>, <code>feed_id</code>, <code>guid</code>, <code>title</code>, <code>url</code>, <code>author</code>, <code>published_at</code>, <code>fetched_at</code>, <code>summary</code>, <code>word_count</code>, <code>tags</code>, <code>state</code>, <code>opened_at</code>, <code>read_progress</code>, <code>read_seconds</code>, <code>rating</code>, <code>dismissed_at</code>, <code>saved_at</code>, <code>audio_url</code>, <code>audio_mime</code>, <code>audio_duration</code>, <code>feed_title</code>, <code>feed_site_url</code>, <code>feed_level</code>, plus optional ranking metadata on chef's-choice posts (<code>ticket</code>, <code>position</code>, <code>strategy</code>, <code>pick_score</code>, <code>pick_reason</code>, <code>content_score</code>, <code>positive_terms</code>, <code>negative_terms</code>) and <code>content_html</code> when the body is included. Discovery posts add <code>is_discovery</code> and <code>discovery_source</code>.</li>
+  <li><strong>FilterRule</strong>: <code>id</code>, <code>feed_id</code>, <code>field</code>, <code>operator</code>, <code>value</code>, <code>created_at</code>, <code>label</code>.</li>
+  <li><strong>User</strong>: <code>id</code>, <code>username</code>, <code>role</code>, <code>db_filename</code>, <code>created_at</code>.</li>
+  <li><strong>APIToken</strong>: <code>id</code>, <code>user_id</code>, <code>name</code>, <code>scope</code>, <code>last_used_at</code>, <code>created_at</code> (the <code>secret</code> only appears in the create response).</li>
+</ul>
+
+</body>
+</html>

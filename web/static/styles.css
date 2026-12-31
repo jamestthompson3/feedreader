@@ -1384,6 +1384,7 @@ kbd {
   padding: 16px 18px;
   margin-bottom: 18px;
 }
+.slider-panel a { color: var(--accent); }
 
 .slider-header {
   display: flex;

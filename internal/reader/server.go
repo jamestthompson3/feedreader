@@ -89,6 +89,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sw.js", s.serveStaticFile("sw.js", "application/javascript", "/"))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(s.staticFS))))
 
+	// API documentation (plain HTML for humans, plaintext for agents)
+	mux.HandleFunc("GET /docs/api", s.serveStaticFile("docs/api.html", "text/html; charset=utf-8", ""))
+	mux.HandleFunc("GET /docs/api.txt", s.serveStaticFile("docs/api.txt", "text/plain; charset=utf-8", ""))
+
 	// Authentication
 	mux.HandleFunc("GET /api/auth/me", s.handleAuthMe)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)

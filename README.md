@@ -38,6 +38,10 @@ Operational totals are independent of optional reading reports. They contain no 
 
 Keep user-facing text out of JavaScript. Put static views in HTML templates and dynamic messages in the `ui-copy` JSON block in `web/static/index.html`. Both arrive with the initial page and work offline. Use API responses for content that depends on server data. Escape dynamic values before inserting them into HTML. The existing `chefs-choice` API mode and saved preference select Reading Garden.
 
+## HTTP API
+
+The PWA is just a client of a plain JSON-over-HTTP API. Create a Bearer token under **Settings → API tokens** and point scripts, agents or apps at the same endpoints — the full reference is served by the app at **`/docs/api`** (plain HTML, no frills), with a plain-text version for agents at **`/docs/api.txt`**. Both cover auth, token scopes, every endpoint, and the `POST /mcp` MCP server for LLM/tool integrations.
+
 ## Build & Run
 
 ```bash

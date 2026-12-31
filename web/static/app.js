@@ -1188,6 +1188,7 @@
       <div class="slider-panel">
         <p class="muted-text" style="margin: 0 0 10px;">
           ${copy.connectAIAgentsOrScripts} <code>${format(copy.mcp, esc(window.location.origin))}</code> ${copy.orAny} <code>${copy.api}</code> ${copy.endpointUsing} <code>${copy.authorizationBearerLtTokenGt}</code>.
+          ${copy.fullApiReferenceAt} <a href="/docs/api">/docs/api</a> (${copy.plainTextVersion}: <a href="/docs/api.txt">/docs/api.txt</a>).
         </p>
         <form id="create-token-form" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
           <input type="text" id="new-token-name" placeholder="${copy.tokenNameEGPi}" required style="flex:1; min-width:140px; padding:6px 10px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--ink); font:inherit; font-size:13px;" />

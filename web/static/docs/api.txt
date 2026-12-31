@@ -1,0 +1,379 @@
+CALM READER - HTTP API REFERENCE (plain text, for agents and curl)
+Human-readable version: /docs/api
+======================================================================
+
+The web app is a client of a plain JSON-over-HTTP API. Everything it does goes
+through the endpoints below, so scripts, integrations and agents can use the
+same surface. There is also an MCP endpoint (POST /mcp) for LLM/tool
+integrations.
+
+CONVENTIONS
+----------------------------------------------------------------------
+Base URL     http://<host>:<port> (default http://127.0.0.1:8000; see the
+             --host/--port flags in the README). All API routes live under
+             /api, except the MCP endpoint at /mcp.
+Content type JSON in and out, except binary icon/audio, OPML export, and the
+             SQLite export.
+Compression  Responses are gzip when the request sends Accept-Encoding: gzip.
+             Binary endpoints (icons, audio, exports) are never gzipped.
+Errors       Any non-2xx JSON response is {"detail": "human-readable message"}.
+IDs          Numeric SQLite IDs from the URL path (e.g. /api/feeds/42).
+             Invalid or missing IDs return 400; missing resources 404.
+Timestamps   RFC 3339 UTC strings; nullable times are JSON null.
+Caching      The bootstrap snapshot is cached server-side up to 15 minutes;
+             every mutating endpoint invalidates it, so a follow-up
+             GET /api/bootstrap reflects your writes.
+
+AUTHENTICATION
+----------------------------------------------------------------------
+Two mechanisms:
+
+1. Session cookie (calm_session, HttpOnly, 30-day expiry) - set by
+   POST /api/auth/login or POST /api/auth/register. Browsers use this.
+2. API token - send "Authorization: Bearer cr_..." on any /api request or on
+   POST /mcp. Tokens are created under Settings -> API tokens in the web app,
+   or via the token endpoints below.
+
+Token scopes:
+  read        GET/HEAD allowed; any other method returns 403.
+  read_write  All methods allowed.
+
+Admin endpoints additionally require a user with the admin role, otherwise
+403 "Admin access required". A few privacy-sensitive controls (diagnostic
+sharing, learning toggles) deliberately reject Bearer tokens and must be
+changed from a signed-in browser; those endpoints are marked (browser-only).
+
+AUTH
+----------------------------------------------------------------------
+GET  /api/auth/me        Current session/user; public, works when logged out.
+POST /api/auth/login     Sign in, sets session cookie.
+POST /api/auth/register  Create an account, sets session cookie.
+POST /api/auth/logout    Delete the current session, clears cookie.
+
+Request bodies (login and register): {"username": "...", "password": "..."}
+Usernames match ^[a-z0-9][a-z0-9_-]{1,31}$
+
+  curl -c cookies.txt -X POST http://127.0.0.1:8000/api/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"username": "alice", "password": "..."}'
+
+Responses:
+  {"authenticated": true, "user": {"id": 1, "username": "alice",
+   "role": "member", "created_at": "..."}}
+
+- GET /api/auth/me returns {"authenticated": false, "allow_signup": true}
+  when not signed in. allow_signup is false when the server has registration
+  disabled (then POST /api/auth/register returns 403).
+- register returns 200 without an allow_signup field. Bad credentials on
+  login return 401.
+
+ACCOUNT & TOKENS
+----------------------------------------------------------------------
+GET    /api/account/export-db       Download your per-user SQLite database.
+GET    /api/account/tokens          List your API tokens.
+POST   /api/account/tokens         Create an API token (secret shown once).
+DELETE /api/account/tokens/{id}    Revoke a token.
+
+Create token - body: {"name": "my-script", "scope": "read"}
+(scope defaults to read; use read_write for writes). Response:
+
+  {"token": {"id": 3, "user_id": 1, "name": "my-script", "scope": "read",
+             "last_used_at": null, "created_at": "..."},
+   "secret": "cr_0123456789abcdef0123456789abcdef0123456789abcdef"}
+
+The secret is cr_ followed by 48 hex characters. Store it immediately - only
+a hash is kept on the server and it cannot be recovered. export-db responds
+with application/x-sqlite3 and a Content-Disposition: attachment header.
+
+ADMIN (requires the admin role; writes need a read_write token)
+----------------------------------------------------------------------
+GET    /api/admin/users                List all users.
+POST   /api/admin/users                Create a user:
+                                      {"username", "password", "role": "member"|"admin"}
+POST   /api/admin/users/{id}/password  Reset a user's password:
+                                      {"password": "..."}
+DELETE /api/admin/users/{id}           Delete a user and their database
+                                      (not yourself).
+POST   /api/admin/system-health        7-day operational timings + Discovery
+                                      pool health.
+POST   /api/admin/algorithm-health     Frozen weekly ranking-health reports.
+
+system-health returns {"operations": [...], "feeds": n, "posts": n,
+"unhealthy": n, "stale": n, "refresh": {...RefreshSnapshot}}. See the README's
+"Server health and analytics" section for what these counters contain.
+
+BOOTSTRAP & OFFLINE BUNDLE
+----------------------------------------------------------------------
+GET /api/bootstrap             Full app snapshot (cached ~15 min server-side).
+GET /api/offline/text-bundle   Plain-text post bodies for offline caching.
+
+GET /api/bootstrap is the web app's main payload. Shape:
+
+  {
+    "user": {...},
+    "chronological": {"pinned": [...Post], "regular": [...Post], "quiet": [...Post]},
+    "continue_reading": [...Post],
+    "chefs_choice": {
+      "version": "...",
+      "posts": [...Post],
+      "discovery_posts": [...Post],
+      "prolific_groups": [...ProlificGroup],
+      "engagement_slider": 0.55
+    },
+    "saved": [...Post],
+    "shelf": [...ShelfBucket],
+    "feeds": [...Feed],
+    "pool_feeds": [...Feed],
+    "learned_topics": [...],
+    "miniflux": {...MinifluxConfig},
+    "ytdlp": {...},
+    "settings": {...},
+    "refresh": {...RefreshSnapshot},
+    "total_feeds": 12,
+    "visible_post_ids": [1, 2, 3]
+  }
+
+Individual views (below) are cheaper if you only need one section.
+
+GET /api/offline/text-bundle?ids=1,2,3 returns {"posts": [...Post],
+"count": n} - post bodies for the given IDs. Without ids it uses the last
+bootstrap's visible post IDs.
+
+VIEWS
+----------------------------------------------------------------------
+GET /api/views/menu          Chronological menu grouped per blog.
+GET /api/views/saved         Saved posts (up to 500).
+GET /api/views/shelf         Feeds bucketed by folder/level.
+GET /api/views/chefs-choice  Ranked picks, discovery posts, prolific groups.
+GET /api/algorithm           Your settings, learned topics, pool feeds, ytdlp.
+
+- menu returns {"pinned": [...MenuBlog], "regular": [...], "quiet": [...],
+  "continue_reading": [...Post], "settings": {...}, "refresh": {...},
+  "total_feeds": n} where MenuBlog embeds a Feed plus
+  effective_last_published_at, posts, and filtered_count.
+- chefs-choice returns {"posts", "discovery_posts", "prolific_groups",
+  "learned_topics", "engagement_slider", "settings", "refresh", "total_feeds"}.
+
+FEEDS & RULES
+----------------------------------------------------------------------
+GET    /api/feeds                          List your feeds with rule counts.
+POST   /api/feeds                          Subscribe (or contribute a shared
+                                          pool feed).
+GET    /api/feeds/{id}                     Feed detail + posts + rules +
+                                          rule suggestions.
+GET    /api/feeds/{id}/icon                Feed icon (binary, 404 if none).
+PATCH  /api/feeds/{id}                     Update level and/or tags.
+DELETE /api/feeds/{id}                     Unsubscribe (deletes posts).
+POST   /api/feeds/{id}/rules               Add a filter rule.
+DELETE /api/rules/{id}                     Delete a filter rule.
+POST   /api/feeds/{id}/suggestions/dismiss Dismiss a rule suggestion:
+                                          {"signature": "..."}
+
+Add feed - body: {"url": "https://example.com", "level": "regular"}. The
+server discovers the actual feed URL from a site URL. Levels: pinned, regular,
+quiet, bookmark, pool. Level pool adds the feed to the SHARED Discovery pool
+(all users' discovery), records you as the contributor, and takes effect for
+everyone. Response:
+
+  {"feed": {...Feed}, "created": true,
+   "fetch": {"status": "ok", "new_posts": 5}}
+
+fetch.status is "error" with an error message if the initial fetch failed.
+
+Update feed - body: {"level": "quiet", "tags": ["tech", "go"]}; both fields
+optional, tags replaces the set.
+
+Filter rules - body: {"field": "title", "operator": "contains",
+"value": "newsletter"}. Fields: title, word_count, tag, author. Operators:
+contains, not_contains, lt, gt. word_count values must be integers. Matching
+posts are filtered out of views and marked via matched_rules in feed detail.
+
+DISCOVERY (SHARED POOL)
+----------------------------------------------------------------------
+Shared pool content lives in a server-wide database; your feedback on it is
+per-user.
+
+POST  /api/discovery/substack-recs          Import Substack writer
+                                            recommendation pools.
+DELETE /api/discovery/pools/{id}            Remove a pool (contributor or
+                                            admin only).
+GET   /api/discovery/feeds/{id}/icon        Pool feed icon (binary).
+GET   /api/discovery/posts/{id}             Get a discovery post (marks it
+                                            "opened").
+POST  /api/discovery/posts/{id}/dismiss     Dismiss/un-dismiss:
+                                            {"dismissed": true|false}
+POST  /api/discovery/posts/{id}/save        Save/unsave:
+                                            {"saved": true|false}
+PATCH /api/discovery/posts/{id}/rating      Rate: {"rating": -1|0|1}
+POST  /api/discovery/posts/{id}/fetch-full  Fetch the full article text from
+                                            the source site.
+
+- substack-recs scans your subscriptions for Substack publications with
+  public recommendations and adds "Recs by <blog>" pools. Response:
+  {"checked": n, "added": n, "pools": ["Recs by ..."]}.
+- Saving/rating a discovery post copies it into your personal library; the
+  returned post is your personal copy with a new personal id.
+- fetch-full responses include "fetched": true|false - false means the
+  existing content already had at least as many words.
+
+POSTS
+----------------------------------------------------------------------
+GET   /api/posts/{id}             Open a post (marks in-progress, pushes read
+                                  to Miniflux).
+PATCH /api/posts/{id}/reading     Report progress:
+                                  {"read_progress": 0.4, "add_seconds": 12}
+PATCH /api/posts/{id}/rating      Rate: {"rating": -1|0|1} (0 clears).
+POST  /api/posts/{id}/dismiss     Dismiss/restore: {"dismissed": true|false}
+POST  /api/posts/{id}/save        Save/unsave: {"saved": true|false}
+PATCH /api/posts/{id}/tags        Replace tags: {"tags": ["go", "rss"]}
+POST  /api/posts/{id}/fetch-full  Fetch full article text from the original
+                                  URL.
+GET   /api/posts/{id}/audio       Stream podcast/audio (see notes).
+
+- GET /api/posts/{id} opens the post for reading (first call transitions it
+  to in-progress) and returns {"post": {...Post}, "suggestions":
+  [...RuleSuggestion]}.
+- Booleans in request bodies default to true when the field is absent (e.g.
+  POST /api/posts/{id}/save with an empty body saves).
+- fetch-full proxies the original article through the server's readability
+  extraction; 502 if the source is unreachable.
+- Audio: for normal podcast enclosures the server responds 302 Found to the
+  upstream audio URL; add ?download=1 to force the server to proxy the bytes
+  instead. YouTube audio-only posts are always proxied (via the managed
+  yt-dlp). Supports HTTP Range headers for seek/offline downloads. 404 if
+  the post has no audio.
+
+SEARCH, OPML, REFRESH
+----------------------------------------------------------------------
+GET /api/search?q=...       Full-text search over your feeds and posts
+                            (max 20 each).
+POST /api/opml/import       Import OPML 2.0 / Substack CSV (multipart,
+                            max 10 MB).
+GET  /api/opml/export       Export subscriptions as OPML 2.0 XML.
+POST /api/refresh           Start a background refresh;
+                            {"feed_ids": [...]} optional.
+GET  /api/refresh/status    Current refresh snapshot.
+
+- OPML import: multipart/form-data with a "file" field. Add ?fetch=false to
+  skip immediately fetching the imported feeds. Response: {"imported": n,
+  "existing": n, "total": n, "refresh": {...RefreshSnapshot}}.
+- OPML export returns application/xml with a download disposition.
+- Refresh runs in the background; poll GET /api/refresh/status until
+  "running" is false. A refresh with no feed_ids refreshes all your feeds
+  plus the shared discovery pools. RefreshSnapshot: {"state": "...",
+  "running": false, "total": 10, "completed": 10, "errors": 0,
+  "last_finished_at": "..."}.
+
+SETTINGS
+----------------------------------------------------------------------
+PATCH /api/settings  Update one or more settings. All body fields optional;
+                    only sent fields change:
+
+  {
+    "engagement_slider": 0.55,     // 0..1, clamped
+    "posts_per_blog": 3,           // 1..10
+    "feed_order": "chronological", // "chronological" | "chefs-choice"
+    "recency_weight": 0.45,        // 0..1
+    "serendipity": 0.35,           // 0..0.6
+    "max_per_blog": 2,             // 1..5
+    "discovery_per_day": 2,        // 0..5
+    "discovery_scope": "shared",   // "shared" | "mine"
+    "interest_topics": "go, rss",
+    "theme": "paper"               // paper|sepia|eink|eink-dark|dusk|midnight
+  }
+
+Returns the full {"settings": {...}} map. share_rank_stats is deliberately
+browser-only: sending it with an Authorization header returns 403.
+
+ALGORITHM (READING GARDEN)
+----------------------------------------------------------------------
+POST  /api/algorithm/outcome   Report an interaction with a picked card
+                               (ticket system).
+POST  /api/algorithm/preview   Private ranking diagnostics (what-if
+                               component removal).
+POST  /api/algorithm/sample    Trigger this week's consented ranking sample.
+PATCH /api/algorithm/learning  Toggle learning/consent options
+                               (browser-only).
+
+- outcome - body: {"ticket": "...", "action": "read"}. Tickets come from the
+  ticket field on chef's-choice posts in bootstrap/view responses. Valid
+  actions: read, save, unsave, dismiss, restore, subscribe, like, dislike,
+  neutral. Always returns {"ok": true}; unknown/expired tickets are ignored
+  rather than erroring. See the README's privacy section for what outcomes
+  record.
+- preview - returns {"version": "...", "diagnostics": {...}} describing how
+  the current ranking changes when individual score components are removed.
+  Cache-Control: no-store.
+- learning - body (all optional booleans, reset clears learned history):
+  {"reading": ..., "session": ..., "exposure": ..., "semantic": ...,
+  "outcomes": ..., "experiment": ..., "reset": false}. Returns 403 when an
+  Authorization header is present - use a signed-in browser.
+
+MINIFLUX SYNC
+----------------------------------------------------------------------
+GET    /api/miniflux/config  Current Miniflux connection config (no secret).
+POST   /api/miniflux/sync    Run a sync against a Miniflux server.
+DELETE /api/miniflux/config  Clear the stored config.
+
+Sync - body:
+
+  {
+    "url": "https://miniflux.example.com",
+    "api_key": "...",
+    "save_config": true,
+    "push_read_state": true,
+    "import_missing_feeds": true,
+    "max_entries": 2000
+  }
+
+If url/api_key are omitted, previously saved values are used (both required
+one way or another, else 400). Returns {"result": {...MinifluxSyncResult},
+"config": {...MinifluxConfig}}. Config storage shows configured, url and
+push_read_state - the API key is never returned. Read/unread/starred state
+also flows back to Miniflux automatically as you read/save/dismiss posts
+(those pushes require push_read_state).
+
+MCP (MODEL CONTEXT PROTOCOL)
+----------------------------------------------------------------------
+POST /mcp exposes your reader to MCP clients (agents, LLM tools) using the
+JSON-RPC 2.0 Streamable HTTP transport. Authenticate with a Bearer token:
+
+  curl -X POST http://127.0.0.1:8000/mcp \
+    -H 'Authorization: Bearer cr_...' \
+    -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+
+Supported methods:
+  initialize  Handshake - protocol 2025-03-26, server calm-reader.
+  ping        Liveness check.
+  tools/list  Tool definitions (write tools hidden for read tokens).
+  tools/call  Invoke a tool - {"name": "...", "arguments": {...}}
+
+Notifications (methods starting with notifications/) return 202 Accepted
+with an empty body. Errors use JSON-RPC error codes (-32700 parse error,
+-32602 invalid params). Tool results are JSON text.
+
+Tools: get_feed, search_posts, read_post, list_feeds,
+get_algorithm_profile, save_post, dismiss_post, tag_post, tag_feed,
+add_filter_rule, subscribe, update_interest_topics. The last seven are write
+operations and require a read_write token. Tool names/arguments are
+self-describing via tools/list - prefer that over hardcoding schemas.
+
+COMMON DATA SHAPES
+----------------------------------------------------------------------
+Feed        id, title, feed_url, site_url, description, folder, level, etag,
+            last_modified, last_fetched_at, last_published_at, fetch_error,
+            icon_mime, tags, added_by (pools), created_at, rule_count.
+Post        id, feed_id, guid, title, url, author, published_at, fetched_at,
+            summary, word_count, tags, state, opened_at, read_progress,
+            read_seconds, rating, dismissed_at, saved_at, audio_url,
+            audio_mime, audio_duration, feed_title, feed_site_url,
+            feed_level, plus optional ranking metadata on chef's-choice
+            posts (ticket, position, strategy, pick_score, pick_reason,
+            content_score, positive_terms, negative_terms) and content_html
+            when the body is included. Discovery posts add is_discovery and
+            discovery_source.
+FilterRule  id, feed_id, field, operator, value, created_at, label.
+User        id, username, role, db_filename, created_at.
+APIToken    id, user_id, name, scope, last_used_at, created_at (the secret
+            only appears in the create response).
